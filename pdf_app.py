@@ -1123,7 +1123,13 @@ class SelectablePdfPageLabel(QLabel):
         super().mouseDoubleClickEvent(event)
 
     def _show_context_menu(self, pos):
-        menu = QMenu(self)
+        menu = QMenu(self.window())
+        menu.setStyleSheet(
+            "QMenu { background-color: #202020; color: #E2E2E2; border: 1px solid #3A3A3A; padding: 4px; }"
+            "QMenu::item { padding: 6px 24px 6px 12px; border-radius: 3px; color: #E2E2E2; }"
+            "QMenu::item:selected { background-color: #D32F2F; color: #FFFFFF; }"
+            "QMenu::separator { height: 1px; background: #333333; margin: 4px 6px; }"
+        )
         if self.selected_text:
             act_copy = QAction("Kopyala	Ctrl+C", self)
             act_copy.triggered.connect(self.viewer.copy_selected_text)
