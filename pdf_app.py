@@ -9,7 +9,30 @@ import subprocess
 import tempfile
 import difflib
 import fitz  # PyMuPDF
-from PIL import Image as PilImage
+from PIL import Image as PilImage, ImageOps
+try:
+    import winreg
+except ImportError:
+    winreg = None
+
+# Offline Conversion Libraries
+try:
+    from pdf2docx import Converter as Pdf2DocxConverter
+    PDF2DOCX_AVAILABLE = True
+except ImportError:
+    PDF2DOCX_AVAILABLE = False
+
+try:
+    import docx
+    PYTHON_DOCX_AVAILABLE = True
+except ImportError:
+    PYTHON_DOCX_AVAILABLE = False
+
+try:
+    import openpyxl
+    OPENPYXL_AVAILABLE = True
+except ImportError:
+    OPENPYXL_AVAILABLE = False
 from pypdf import PdfWriter, PdfReader
 
 from PyQt6.QtWidgets import (
@@ -1169,7 +1192,7 @@ class SelectablePdfPageLabel(QLabel):
             menu.addAction(act_copy)
             menu.addSeparator()
         act_sel_all = QAction("Sayfadaki Tüm Metni Seç	Ctrl+A", self)
-        act_sel_all.triggered.connect(self.viewer.select_all_current_page_text)
+        act_sel_all.triggered.connect(lambda: self.viewer.select_all_page_text(self.page_idx))
         menu.addAction(act_sel_all)
         act_print = QAction("Yazdır...	Ctrl+P", self)
         act_print.triggered.connect(self.viewer.print_document)
@@ -1545,7 +1568,7 @@ class PdfDocumentViewerTab(QWidget):
             if os.path.abspath(open_doc.fpath) == os.path.abspath(fpath):
                 self.doc_tab_bar.setCurrentIndex(idx)
                 self.active_doc_idx = idx
-                self.render_current_page()
+                self.init_page_widgets()
                 return
 
         try:
@@ -1612,6 +1635,12 @@ class PdfDocumentViewerTab(QWidget):
 
             if len(self.documents) == 0:
                 self.active_doc_idx = -1
+                self._thumb_timer.stop()
+                self.toc_tree.clear()
+                self.thumb_list.clear()
+                self.search_results.clear()
+                self.current_search_idx = -1
+                self.search_updated.emit(0, 0)
                 self.clear_pages()
                 self.pages_container.hide()
                 self.empty_state_card.show()
@@ -1622,7 +1651,7 @@ class PdfDocumentViewerTab(QWidget):
                 new_idx = min(index, len(self.documents) - 1)
                 self.doc_tab_bar.setCurrentIndex(new_idx)
                 self.active_doc_idx = new_idx
-                self.render_current_page()
+                self.init_page_widgets()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1743,15 +1772,27 @@ class PdfDocumentViewerTab(QWidget):
     def rotate_clockwise(self):
         curr = self.get_current_doc()
         if not curr or not curr.doc: return
-        page = curr.doc[curr.current_page_idx]
+        idx = curr.current_page_idx
+        page = curr.doc[idx]
         page.set_rotation((page.rotation + 90) % 360)
+        if 0 <= idx < len(self.page_widgets):
+            lbl = self.page_widgets[idx][1]
+            if isinstance(lbl, SelectablePdfPageLabel):
+                lbl._words_cache = None
+                lbl.clear_selection()
         self.render_current_page()
 
     def rotate_counter_clockwise(self):
         curr = self.get_current_doc()
         if not curr or not curr.doc: return
-        page = curr.doc[curr.current_page_idx]
+        idx = curr.current_page_idx
+        page = curr.doc[idx]
         page.set_rotation((page.rotation - 90) % 360)
+        if 0 <= idx < len(self.page_widgets):
+            lbl = self.page_widgets[idx][1]
+            if isinstance(lbl, SelectablePdfPageLabel):
+                lbl._words_cache = None
+                lbl.clear_selection()
         self.render_current_page()
 
     def first_page(self):
@@ -1773,11 +1814,17 @@ class PdfDocumentViewerTab(QWidget):
 
     def page_down_action(self):
         vsb = self.scroll_area.verticalScrollBar()
+        if not self.continuous_mode and vsb.value() >= vsb.maximum():
+            self.next_page()
+            return
         step = int(self.scroll_area.viewport().height() * 0.85)
         vsb.setValue(vsb.value() + step)
 
     def page_up_action(self):
         vsb = self.scroll_area.verticalScrollBar()
+        if not self.continuous_mode and vsb.value() <= vsb.minimum():
+            self.prev_page(to_bottom=True)
+            return
         step = int(self.scroll_area.viewport().height() * 0.85)
         vsb.setValue(vsb.value() - step)
 
@@ -1893,7 +1940,8 @@ class PdfDocumentViewerTab(QWidget):
         
         for i in range(len(curr.doc)):
             frame = QFrame()
-            frame.setStyleSheet("background-color: #FFFFFF; border-radius: 2px;")
+            bg_map = {"normal": "#FFFFFF", "dark": "#1E1E1E", "sepia": "#F7EBD1"}
+            frame.setStyleSheet(f"background-color: {bg_map.get(self.reading_theme, '#FFFFFF')}; border-radius: 2px;")
             shadow = QGraphicsDropShadowEffect(frame)
             shadow.setBlurRadius(16)
             shadow.setColor(QColor(0, 0, 0, 140))
@@ -2167,17 +2215,21 @@ class PdfDocumentViewerTab(QWidget):
             return True
         return False
 
-    def select_all_current_page_text(self):
+    def select_all_page_text(self, page_idx):
         curr = self.get_current_doc()
         if not curr or not curr.doc:
             return
         self.clear_all_selections()
-        idx = curr.current_page_idx
-        if 0 <= idx < len(self.page_widgets):
-            lbl = self.page_widgets[idx][1]
+        if 0 <= page_idx < len(self.page_widgets):
+            lbl = self.page_widgets[page_idx][1]
             if isinstance(lbl, SelectablePdfPageLabel):
                 lbl.select_all_text()
-                self.status_callback(f"Sayfa {idx + 1} metni seçildi (Ctrl+C ile kopyalayabilirsiniz).")
+                self.status_callback(f"Sayfa {page_idx + 1} metni seçildi (Ctrl+C ile kopyalayabilirsiniz).")
+
+    def select_all_current_page_text(self):
+        curr = self.get_current_doc()
+        if curr:
+            self.select_all_page_text(curr.current_page_idx)
 
     def set_reading_theme(self, theme):
         self.reading_theme = theme
@@ -2488,20 +2540,26 @@ class PdfMergerTab(QWidget):
         if not save_path:
             return
 
+        src_paths = [self.table.item(i, 3).text() for i in range(count)]
+        if any(os.path.abspath(save_path) == os.path.abspath(sp) for sp in src_paths):
+            QMessageBox.warning(self, "Uyarı", "Çıktı dosyası birleştirilen kaynak dosyalardan biriyle aynı olamaz. Lütfen farklı bir ad seçin.")
+            return
         try:
-            merger = PdfWriter()
+            out_doc = fitz.open()
             total_pages = 0
-            for i in range(count):
-                fpath = self.table.item(i, 3).text()
-                reader = PdfReader(fpath)
-                for page in reader.pages:
-                    merger.add_page(page)
-                    total_pages += 1
+            for fpath in src_paths:
+                src = fitz.open(fpath)
+                if src.needs_pass:
+                    src.close()
+                    out_doc.close()
+                    QMessageBox.warning(self, "Şifreli Dosya", f"'{os.path.basename(fpath)}' şifreli. Önce Güvenlik & Gizlilik sekmesinden şifresini kaldırın.")
+                    return
+                total_pages += len(src)
+                out_doc.insert_pdf(src)
+                src.close()
 
-            with open(save_path, "wb") as out_file:
-                merger.write(out_file)
-
-            merger.close()
+            out_doc.save(save_path, garbage=4, deflate=True)
+            out_doc.close()
             QMessageBox.information(
                 self, "Başarılı", f"PDF dosyaları başarıyla birleştirildi!\n\nToplam Sayfa: {total_pages}\nKonum: {save_path}"
             )
@@ -2616,8 +2674,14 @@ class PageManagerTab(QWidget):
     def load_thumbnails(self):
         self.page_list.clear()
         
-        # Cancel any ongoing loading
+        # Cancel any ongoing loading & close previous handle
         self._load_task_id = getattr(self, '_load_task_id', 0) + 1
+        if hasattr(self, 'thumbnail_doc') and self.thumbnail_doc:
+            try:
+                self.thumbnail_doc.close()
+            except Exception:
+                pass
+            self.thumbnail_doc = None
         
         try:
             self.thumbnail_doc = fitz.open(self.current_pdf_path)
@@ -2652,7 +2716,7 @@ class PageManagerTab(QWidget):
             pixmap = QPixmap.fromImage(img)
 
             item = QListWidgetItem(QIcon(pixmap), f"Sayfa {self.thumbnail_idx + 1}")
-            item.setData(Qt.ItemDataRole.UserRole, {'orig_idx': self.thumbnail_idx, 'rotation': 0})
+            item.setData(Qt.ItemDataRole.UserRole, {'orig_idx': self.thumbnail_idx, 'rotation': int(page.rotation)})
             self.page_list.addItem(item)
             
             self.thumbnail_idx += 1
@@ -2679,9 +2743,16 @@ class PageManagerTab(QWidget):
             doc.close()
 
     def delete_selected_page(self):
-        row = self.page_list.currentRow()
-        if row >= 0:
-            self.page_list.takeItem(row)
+        selected = self.page_list.selectedItems()
+        if not selected:
+            row = self.page_list.currentRow()
+            if row >= 0:
+                self.page_list.takeItem(row)
+        else:
+            rows = sorted([self.page_list.row(it) for it in selected], reverse=True)
+            for r in rows:
+                self.page_list.takeItem(r)
+        self.update_page_labels(None, 0, 0, None, 0)
 
     def save_modified_pdf(self):
         count = self.page_list.count()
@@ -2692,6 +2763,9 @@ class PageManagerTab(QWidget):
             self, "Düzenlenmiş PDF'i Kaydet", "Düzenlenmis_Belge.pdf", "PDF Dosyası (*.pdf)"
         )
         if not save_path:
+            return
+        if self.current_pdf_path and os.path.abspath(save_path) == os.path.abspath(self.current_pdf_path):
+            QMessageBox.warning(self, "Uyarı", "Lütfen orijinal dosyadan farklı bir dosya adı seçin.")
             return
 
         try:
@@ -2706,8 +2780,7 @@ class PageManagerTab(QWidget):
 
                 out_doc.insert_pdf(src_doc, from_page=orig_idx, to_page=orig_idx)
                 new_page = out_doc[-1]
-                if rotation != 0:
-                    new_page.set_rotation(rotation)
+                new_page.set_rotation(rotation)
 
             out_doc.save(save_path)
             out_doc.close()
@@ -3889,8 +3962,11 @@ class SignatureCanvasWidget(QWidget):
     def export_cropped_pixmap(self):
         if not self.paths:
             return None
+        valid_paths = [(p, c, w) for p, c, w in self.paths if p.elementCount() >= 2 and p.length() > 1.0]
+        if not valid_paths:
+            return None
         bounds = QRectF()
-        for path, _, width in self.paths:
+        for path, _, width in valid_paths:
             br = path.boundingRect().adjusted(-width - 4, -width - 4, width + 4, width + 4)
             bounds = br if bounds.isNull() else bounds.united(br)
         if bounds.width() < 4 or bounds.height() < 4:
@@ -4159,6 +4235,7 @@ class PdfEditorTab(QWidget):
         self.doc = None
         self.current_page_idx = 0
         self.is_modified = False
+        self._manual_zoom = False
         self.init_ui()
 
     def init_ui(self):
@@ -4278,12 +4355,13 @@ class PdfEditorTab(QWidget):
         self.zoom_render_timer.setSingleShot(True)
         self.zoom_render_timer.setInterval(80)
         self.zoom_render_timer.timeout.connect(self._refresh_bg_for_current_zoom)
-        self.canvas_view.zoom_changed_signal.connect(self.zoom_render_timer.start)
+        self.canvas_view.zoom_changed_signal.connect(self._on_manual_zoom)
         self.canvas_view.page_next_signal.connect(self.next_page)
         self.canvas_view.page_prev_signal.connect(lambda: self.prev_page(to_bottom=True))
         layout.addWidget(self.canvas_view)
 
         undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), self)
+        undo_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         undo_shortcut.activated.connect(self.canvas_view.undo)
 
     def mark_as_modified(self):
@@ -4448,6 +4526,7 @@ class PdfEditorTab(QWidget):
         if not self.doc:
             return
 
+        self._manual_zoom = False
         self.canvas_view.clear_helper_overlays()
         self.canvas_view.undo_stack.clear()
         self.scene.clear()
@@ -4502,9 +4581,13 @@ class PdfEditorTab(QWidget):
             if isinstance(it, SmartPdfTextItem):
                 it.invalidate_render_cache(phys_scale)
 
+    def _on_manual_zoom(self):
+        self._manual_zoom = True
+        self.zoom_render_timer.start()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.doc:
+        if self.doc and not self._manual_zoom:
             QTimer.singleShot(40, self._fit_to_width)
 
     def _fit_to_width(self):
@@ -4563,6 +4646,9 @@ class PdfEditorTab(QWidget):
             save_path, _ = QFileDialog.getSaveFileName(self, "Doldurulmuş Formu Kaydet", f"{base}_doldurulmus.pdf", "PDF Dosyası (*.pdf)")
             if not save_path:
                 return
+            if self.current_pdf_path and os.path.abspath(save_path) == os.path.abspath(self.current_pdf_path):
+                QMessageBox.warning(self, "Uyarı", "Açık dosyanın üzerine doğrudan yazılamaz. Lütfen farklı bir dosya adı seçin.")
+                return
             try:
                 out_doc = fitz.open()
                 out_doc.insert_pdf(self.doc)
@@ -4575,6 +4661,9 @@ class PdfEditorTab(QWidget):
                 QMessageBox.critical(self, "Hata", f"Form kaydedilirken hata oluştu:\n{str(e)}")
 
     def add_image_stamp(self):
+        if not self.doc:
+            QMessageBox.information(self, "Bilgi", "Lütfen önce bir PDF dosyası açın.")
+            return
         fpath, _ = QFileDialog.getOpenFileName(
             self, "Resim / İmza Seçin", "", "Resim Dosyaları (*.png *.jpg *.jpeg *.bmp)"
         )
@@ -4733,10 +4822,20 @@ class PdfEditorTab(QWidget):
                 tmp_path = save_path + ".tmp_save.pdf"
                 out_doc.save(tmp_path, garbage=4, deflate=True)
                 out_doc.close()
-                self.doc.close()
-                os.replace(tmp_path, save_path)
-                self.doc = fitz.open(save_path)
-                self.render_current_page()
+                try:
+                    self.doc.close()
+                    os.replace(tmp_path, save_path)
+                    self.doc = fitz.open(save_path)
+                    self.render_current_page()
+                except PermissionError:
+                    self.doc = fitz.open(self.current_pdf_path)
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                    except Exception:
+                        pass
+                    QMessageBox.warning(self, "Dosya Kullanımda", "Bu PDF dosyası başka bir sekmede veya programda açık olduğu için üzerine yazılamadı.\nLütfen farklı bir dosya adı ile kaydedin.")
+                    return False
             else:
                 out_doc.save(save_path, garbage=4, deflate=True)
                 out_doc.close()
@@ -5051,6 +5150,7 @@ class WindowsOcrThread(QThread):
             for i in range(total):
                 if self._cancelled:
                     doc.close()
+                    self.finished_ocr.emit(False, "OCR işlemi iptal edildi.", [])
                     return
                 self.progress.emit(int((i / max(1, total)) * 100), f"Sayfa {i + 1} / {total} taranıyor (Windows OCR)...")
                 page = doc[i]
@@ -5203,6 +5303,9 @@ class OcrTab(QWidget):
 
     def open_pdf_by_path(self, fpath):
         if os.path.exists(fpath):
+            if self.ocr_thread and self.ocr_thread.isRunning():
+                self.ocr_thread.cancel()
+                self.ocr_thread.wait(1500)
             self.current_pdf_path = fpath
             self.last_ocr_pages = []
             self.save_searchable_btn.setEnabled(False)
@@ -5224,7 +5327,7 @@ class OcrTab(QWidget):
 
             doc.close()
             full_text = "\n\n".join(extracted_text)
-            self.text_area.setText(full_text)
+            self.text_area.setPlainText(full_text)
             self.status_callback("Dijital metin çıkarıldı.")
         except Exception as e:
             QMessageBox.critical(self, "Hata", f"Metin tanıma sırasında hata oluştu:\n{str(e)}")
@@ -5337,7 +5440,7 @@ class OcrTab(QWidget):
 # --------------------------------------------------------------------------
 class PdfCompressorThread(QThread):
     progress = pyqtSignal(int)
-    finished = pyqtSignal(bool, str, str)  # success, message, new_file_path
+    finished_compress = pyqtSignal(bool, str, str)  # success, message, new_file_path
     
     def __init__(self, input_path, output_path, compression_level):
         super().__init__()
@@ -5371,7 +5474,7 @@ class PdfCompressorThread(QThread):
                     img_bytes = pix.tobytes("jpeg", 60) # quality 60
                     
                     new_page = new_doc.new_page(width=page.rect.width, height=page.rect.height)
-                    new_page.insert_image(page.rect, stream=img_bytes)
+                    new_page.insert_image(new_page.rect, stream=img_bytes)
                     self.progress.emit(int(((i + 1) / total_pages) * 90))
                     
                 if self.is_cancelled:
@@ -5381,9 +5484,9 @@ class PdfCompressorThread(QThread):
                 self.progress.emit(100)
                 
             doc.close()
-            self.finished.emit(True, "Sıkıştırma tamamlandı.", self.output_path)
+            self.finished_compress.emit(True, "Sıkıştırma tamamlandı.", self.output_path)
         except Exception as e:
-            self.finished.emit(False, f"Hata oluştu: {str(e)}", "")
+            self.finished_compress.emit(False, f"Hata oluştu: {str(e)}", "")
 
 
 class PdfCompressorTab(QWidget):
@@ -5393,6 +5496,7 @@ class PdfCompressorTab(QWidget):
         super().__init__()
         self.status_callback = status_callback
         self.input_file = ""
+        self.compress_thread = None
         self.init_ui()
         
     def init_ui(self):
@@ -5481,6 +5585,15 @@ class PdfCompressorTab(QWidget):
         
         layout.addStretch()
         
+    def open_pdf_by_path(self, fpath):
+        if os.path.exists(fpath):
+            self.input_file = fpath
+            size_mb = os.path.getsize(fpath) / (1024 * 1024)
+            self.lbl_selected_file.setText(os.path.basename(fpath))
+            self.lbl_file_size.setText(f"Orijinal Boyut: {size_mb:.2f} MB")
+            self.btn_compress.setEnabled(True)
+            self.lbl_result.setText("")
+
     def select_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "PDF Seç", "", "PDF Dosyaları (*.pdf)")
         if path:
@@ -5494,7 +5607,8 @@ class PdfCompressorTab(QWidget):
     def compress_pdf(self):
         if not self.input_file: return
         
-        output_path, _ = QFileDialog.getSaveFileName(self, "Farklı Kaydet", self.input_file.replace(".pdf", "_sikistirilmis.pdf"), "PDF Dosyaları (*.pdf)")
+        default_out = os.path.splitext(self.input_file)[0] + "_sikistirilmis.pdf"
+        output_path, _ = QFileDialog.getSaveFileName(self, "Farklı Kaydet", default_out, "PDF Dosyaları (*.pdf)")
         if not output_path: return
         if os.path.abspath(output_path) == os.path.abspath(self.input_file):
             QMessageBox.warning(self, "Uyarı", "Lütfen orijinal dosyadan farklı bir dosya adı veya konumu seçin.")
@@ -5508,10 +5622,10 @@ class PdfCompressorTab(QWidget):
         self.lbl_result.setText("Sıkıştırma işlemi devam ediyor, lütfen bekleyin...")
         self.status_callback("PDF Sıkıştırılıyor...")
         
-        self.thread = PdfCompressorThread(self.input_file, output_path, level)
-        self.thread.progress.connect(self.progress_bar.setValue)
-        self.thread.finished.connect(self.on_compression_finished)
-        self.thread.start()
+        self.compress_thread = PdfCompressorThread(self.input_file, output_path, level)
+        self.compress_thread.progress.connect(self.progress_bar.setValue)
+        self.compress_thread.finished_compress.connect(self.on_compression_finished)
+        self.compress_thread.start()
         
     def on_compression_finished(self, success, msg, output_path):
         self.progress_bar.setVisible(False)
@@ -5812,6 +5926,10 @@ class PdfSecurityTab(QWidget):
                 perms |= fitz.PDF_PERM_MODIFY | fitz.PDF_PERM_ANNOTATE | fitz.PDF_PERM_FORM
 
             doc = fitz.open(self.current_pdf_path)
+            if doc.needs_pass:
+                doc.close()
+                QMessageBox.warning(self, "Şifreli Belge", "Bu PDF zaten şifreli. Önce 'Kilidi Aç' ile şifresini kaldırın.")
+                return
             doc.save(
                 save_path,
                 encryption=fitz.PDF_ENCRYPT_AES_256,
@@ -5844,6 +5962,10 @@ class PdfSecurityTab(QWidget):
             if not save_path:
                 doc.close()
                 return
+            if os.path.abspath(save_path) == os.path.abspath(self.current_pdf_path):
+                doc.close()
+                QMessageBox.warning(self, "Uyarı", "Lütfen orijinal dosyadan farklı bir dosya adı seçin.")
+                return
             doc.save(save_path, encryption=fitz.PDF_ENCRYPT_NONE, garbage=4, deflate=True)
             doc.close()
             self.status_callback(f"PDF kilidi kaldırıldı: {save_path}")
@@ -5861,7 +5983,7 @@ class PdfSecurityTab(QWidget):
         if self.chk_redact_email.isChecked():
             patterns.append(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
         if self.chk_redact_phone.isChecked():
-            patterns.append(r"(?:\+90\s?|0)?5\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}\b")
+            patterns.append(r"(?<!\d)(?:\+90\s?|0\s?)?\(?5\d{2}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}\b")
 
         matches_by_page = {}
         for p_idx in range(len(doc)):
@@ -5871,10 +5993,12 @@ class PdfSecurityTab(QWidget):
                 rects.extend(page.search_for(t))
             if patterns:
                 txt = page.get_text()
+                seen_strs = set()
                 for pat in patterns:
                     for m in re.finditer(pat, txt):
                         found_str = m.group(0).strip()
-                        if found_str:
+                        if found_str and found_str not in seen_strs:
+                            seen_strs.add(found_str)
                             rects.extend(page.search_for(found_str))
             if rects:
                 matches_by_page[p_idx] = rects
@@ -6299,6 +6423,9 @@ class PdfProToolsTab(QWidget):
         save_path, _ = QFileDialog.getSaveFileName(self, "Farkları İşaretli PDF Kaydet", f"{base}_farklar.pdf", "PDF Dosyası (*.pdf)")
         if not save_path:
             return
+        if os.path.abspath(save_path) == os.path.abspath(self.cmp_path_2):
+            QMessageBox.warning(self, "Uyarı", "Lütfen orijinal dosyadan farklı bir dosya adı seçin.")
+            return
         try:
             doc = fitz.open(self.cmp_path_2)
             for p_idx, lines in self.last_added_lines_by_page.items():
@@ -6339,8 +6466,9 @@ class PdfProToolsTab(QWidget):
         if not self.current_pdf_path:
             QMessageBox.warning(self, "Uyarı", "Lütfen önce bir PDF dosyası seçin.")
             return
-        if not self.chk_wm.isChecked() and not self.chk_pgnum.isChecked():
-            QMessageBox.warning(self, "Uyarı", "Lütfen Filigran veya Sayfa Numarası seçeneklerinden en az birini işaretleyin.")
+        wm_active = self.chk_wm.isChecked() and bool(self.wm_text_edit.text().strip())
+        if not wm_active and not self.chk_pgnum.isChecked():
+            QMessageBox.warning(self, "Uyarı", "Lütfen geçerli bir Filigran metni girin veya Sayfa Numarası seçeneğini işaretleyin.")
             return
 
         base = os.path.splitext(os.path.basename(self.current_pdf_path))[0]
@@ -6373,11 +6501,17 @@ class PdfProToolsTab(QWidget):
                 pw, ph = page.rect.width, page.rect.height
 
                 if self.chk_wm.isChecked() and wm_txt:
-                    tw = fitz.TextWriter(page.rect)
-                    text_w = ff_bold.text_length(wm_txt, fontsize=wm_size)
+                    eff_wm_size = float(wm_size)
+                    text_w = ff_bold.text_length(wm_txt, fontsize=eff_wm_size)
+                    max_diag = (pw ** 2 + ph ** 2) ** 0.5 * 0.78
+                    if text_w > max_diag and text_w > 0:
+                        eff_wm_size = max(10.0, eff_wm_size * (max_diag / text_w))
+                        text_w = ff_bold.text_length(wm_txt, fontsize=eff_wm_size)
+                    big_rect = fitz.Rect(-pw, -ph, pw * 2, ph * 2)
+                    tw = fitz.TextWriter(big_rect)
                     center_pt = fitz.Point(pw / 2.0, ph / 2.0)
-                    start_pt = fitz.Point(center_pt.x - text_w / 2.0, center_pt.y + wm_size * 0.35)
-                    tw.append(start_pt, wm_txt, font=ff_bold, fontsize=wm_size)
+                    start_pt = fitz.Point(center_pt.x - text_w / 2.0, center_pt.y + eff_wm_size * 0.35)
+                    tw.append(start_pt, wm_txt, font=ff_bold, fontsize=eff_wm_size)
                     tw.write_text(page, color=wm_rgb, opacity=wm_alpha, morph=(center_pt, fitz.Matrix(45)), overlay=True)
 
                 if self.chk_pgnum.isChecked():
@@ -6409,27 +6543,46 @@ class PdfProToolsTab(QWidget):
         out_dir = QFileDialog.getExistingDirectory(self, "Bölünen PDF'lerin Kaydedileceği Klasörü Seçin")
         if not out_dir:
             return
+        doc = None
         try:
             doc = fitz.open(self.current_pdf_path)
+            if doc.needs_pass:
+                QMessageBox.warning(self, "Şifreli Belge", "Bu PDF şifreli. Önce Güvenlik & Gizlilik sekmesinden şifresini kaldırın.")
+                return
             total = len(doc)
             base = os.path.splitext(os.path.basename(self.current_pdf_path))[0]
             ranges = []
             if self.split_mode_ranges.isChecked():
                 raw = self.split_ranges_edit.text().strip()
                 if not raw:
-                    doc.close()
                     QMessageBox.warning(self, "Uyarı", "Lütfen sayfa aralıklarını girin (örn: 1-3, 4-6).")
                     return
                 for part in raw.split(","):
                     part = part.strip()
+                    if not part:
+                        continue
                     if "-" in part:
                         a, b = part.split("-", 1)
-                        s_i, e_i = max(0, int(a.strip()) - 1), min(total - 1, int(b.strip()) - 1)
-                        if s_i <= e_i:
-                            ranges.append((s_i, e_i))
+                        if not a.strip().isdigit() or not b.strip().isdigit():
+                            QMessageBox.warning(self, "Geçersiz Aralık", f"Geçersiz sayfa aralığı: '{part}'\nÖrnek biçim: 1-3, 4-6")
+                            return
+                        s_num, e_num = int(a.strip()), int(b.strip())
+                        if s_num < 1 or e_num > total or s_num > e_num:
+                            QMessageBox.warning(self, "Geçersiz Aralık", f"'{part}' aralığı belge sınırları (1-{total}) dışında veya ters girilmiş.")
+                            return
+                        ranges.append((s_num - 1, e_num - 1))
                     elif part.isdigit():
-                        idx = max(0, min(total - 1, int(part) - 1))
-                        ranges.append((idx, idx))
+                        num = int(part)
+                        if num < 1 or num > total:
+                            QMessageBox.warning(self, "Geçersiz Sayfa", f"Sayfa {num} belge sınırları (1-{total}) dışında.")
+                            return
+                        ranges.append((num - 1, num - 1))
+                    else:
+                        QMessageBox.warning(self, "Geçersiz Aralık", f"Geçersiz ifade: '{part}'\nÖrnek biçim: 1-3, 4-6")
+                        return
+                if not ranges:
+                    QMessageBox.warning(self, "Uyarı", "Bölünecek geçerli bir sayfa aralığı bulunamadı.")
+                    return
             else:
                 step = self.split_every_spin.value()
                 for s_i in range(0, total, step):
@@ -6442,11 +6595,16 @@ class PdfProToolsTab(QWidget):
                 part_doc.save(os.path.join(out_dir, out_name), garbage=4, deflate=True)
                 part_doc.close()
 
-            doc.close()
             self.status_callback(f"PDF {len(ranges)} parçaya bölündü: {out_dir}")
             QMessageBox.information(self, "Başarılı", f"PDF toplam {len(ranges)} ayrı dosyaya bölündü:\n{out_dir}")
         except Exception as e:
             QMessageBox.critical(self, "Hata", f"Bölme sırasında hata oluştu:\n{str(e)}")
+        finally:
+            if doc is not None:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
 
     def add_images(self):
         fpaths, _ = QFileDialog.getOpenFileNames(
@@ -6482,11 +6640,19 @@ class PdfProToolsTab(QWidget):
             out_doc = fitz.open()
             fit_a4 = self.img_fit_combo.currentIndex() == 0
             for fp in self.image_paths:
-                pil_im = PilImage.open(fp).convert("RGB")
-                iw, ih = pil_im.size
-                buf = io.BytesIO()
-                pil_im.save(buf, format="JPEG", quality=92)
-                img_bytes = buf.getvalue()
+                with PilImage.open(fp) as raw_im:
+                    raw_im = ImageOps.exif_transpose(raw_im)
+                    if raw_im.mode in ("RGBA", "LA") or (raw_im.mode == "P" and "transparency" in raw_im.info):
+                        rgba_im = raw_im.convert("RGBA")
+                        white_bg = PilImage.new("RGB", rgba_im.size, (255, 255, 255))
+                        white_bg.paste(rgba_im, mask=rgba_im.split()[3])
+                        pil_im = white_bg
+                    else:
+                        pil_im = raw_im.convert("RGB")
+                    iw, ih = pil_im.size
+                    buf = io.BytesIO()
+                    pil_im.save(buf, format="JPEG", quality=92)
+                    img_bytes = buf.getvalue()
                 if fit_a4:
                     # Portrait or Landscape A4 depending on image orientation
                     a4_w, a4_h = (595.28, 841.89) if ih >= iw else (841.89, 595.28)
@@ -6753,6 +6919,10 @@ class MainWindow(QMainWindow):
         print_action.triggered.connect(self.trigger_print)
         file_menu.addAction(print_action)
 
+        reg_openwith_action = QAction("Windows 'Birlikte Aç' Menüsüne Ekle...", self)
+        reg_openwith_action.triggered.connect(self.register_windows_open_with)
+        file_menu.addAction(reg_openwith_action)
+
         file_menu.addSeparator()
         exit_action = QAction("Çıkış", self)
         exit_action.setShortcut(QKeySequence.StandardKey.Quit)
@@ -6785,6 +6955,7 @@ class MainWindow(QMainWindow):
             self.page_mgr_tab.open_pdf_by_path(fpath)
             self.ocr_tab.open_pdf_by_path(fpath)
             self.converter_tab.open_pdf_by_path(fpath)
+            self.compressor_tab.open_pdf_by_path(fpath)
             self.security_tab.open_pdf_by_path(fpath)
             self.pro_tools_tab.open_pdf_by_path(fpath)
             self.switch_tab(1)
@@ -6826,10 +6997,28 @@ class MainWindow(QMainWindow):
         else:
             self.showFullScreen()
 
-    def toggle_sidebar(self):
-        self.sidebar.setVisible(not self.sidebar.isVisible())
+    def register_windows_open_with(self):
+        try:
+            import register_pdf_app
+            exe_p = register_pdf_app.register_pdf_association()
+            QMessageBox.information(
+                self,
+                "Birlikte Aç Kaydı Tamamlandı",
+                f"PDF Stüdyosu Windows 'Birlikte Aç' ve 'Varsayılan Uygulamalar' listesine eklendi!\n\n"
+                f"Kayıtlı Uygulama: {exe_p}\n\n"
+                f"Herhangi bir PDF dosyasına sağ tıklayıp 'Birlikte Aç' veya 'PDF Stüdyosu ile Aç' diyebilirsiniz."
+            )
+            self.show_status("Windows 'Birlikte Aç' kaydı güncellendi.")
+        except Exception as e:
+            QMessageBox.critical(self, "Kayıt Hatası", f"Birlikte Aç kaydı yapılamadı:\n{str(e)}")
 
     def closeEvent(self, event):
+        if hasattr(self, "ocr_tab") and self.ocr_tab.ocr_thread and self.ocr_tab.ocr_thread.isRunning():
+            self.ocr_tab.ocr_thread.cancel()
+            self.ocr_tab.ocr_thread.wait(2000)
+        if hasattr(self, "compressor_tab") and self.compressor_tab.compress_thread and self.compressor_tab.compress_thread.isRunning():
+            self.compressor_tab.compress_thread.cancel()
+            self.compressor_tab.compress_thread.wait(2000)
         if hasattr(self, "doc_viewer_tab"):
             for d in self.doc_viewer_tab.documents:
                 RecentFilesStore.update_page(d.fpath, d.current_page_idx, len(d.doc))
@@ -6932,37 +7121,48 @@ class MainWindow(QMainWindow):
         lay.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
         dlg.exec()
 
-    def setup_shortcuts(self):
-        # Zoom Shortcuts
-        QShortcut(QKeySequence("Ctrl+="), self, activated=self.doc_viewer_tab.zoom_in)
-        QShortcut(QKeySequence("Ctrl++"), self, activated=self.doc_viewer_tab.zoom_in)
-        QShortcut(QKeySequence("Ctrl+-"), self, activated=self.doc_viewer_tab.zoom_out)
-        QShortcut(QKeySequence("Ctrl+_"), self, activated=self.doc_viewer_tab.zoom_out)
-        QShortcut(QKeySequence("Ctrl+0"), self, activated=self.doc_viewer_tab.reset_to_fit_page)
-        QShortcut(QKeySequence("Ctrl+1"), self, activated=self.doc_viewer_tab.reset_to_actual_size)
-        QShortcut(QKeySequence("Ctrl+2"), self, activated=self.doc_viewer_tab.reset_to_fit_width)
+    def _if_viewer(self, fn):
+        def _wrapped():
+            if hasattr(self, "stack") and self.stack.currentIndex() == 1 and not self._is_typing_in_input():
+                fn()
+        return _wrapped
 
-        # Page Navigation Shortcuts
-        QShortcut(QKeySequence("Page Down"), self, activated=self.doc_viewer_tab.page_down_action)
-        QShortcut(QKeySequence("Page Up"), self, activated=self.doc_viewer_tab.page_up_action)
+    def on_save_shortcut(self):
+        if hasattr(self, "stack") and self.stack.currentIndex() == 4:
+            self.editor_tab.save_edited_pdf()
+        elif hasattr(self, "stack") and self.stack.currentIndex() == 1:
+            self.doc_viewer_tab.save_as()
+
+    def setup_shortcuts(self):
+        # Zoom Shortcuts (Viewer tab)
+        QShortcut(QKeySequence("Ctrl+="), self, activated=self._if_viewer(self.doc_viewer_tab.zoom_in))
+        QShortcut(QKeySequence("Ctrl++"), self, activated=self._if_viewer(self.doc_viewer_tab.zoom_in))
+        QShortcut(QKeySequence("Ctrl+-"), self, activated=self._if_viewer(self.doc_viewer_tab.zoom_out))
+        QShortcut(QKeySequence("Ctrl+_"), self, activated=self._if_viewer(self.doc_viewer_tab.zoom_out))
+        QShortcut(QKeySequence("Ctrl+0"), self, activated=self._if_viewer(self.doc_viewer_tab.reset_to_fit_page))
+        QShortcut(QKeySequence("Ctrl+1"), self, activated=self._if_viewer(self.doc_viewer_tab.reset_to_actual_size))
+        QShortcut(QKeySequence("Ctrl+2"), self, activated=self._if_viewer(self.doc_viewer_tab.reset_to_fit_width))
+
+        # Page Navigation Shortcuts (Viewer tab)
+        QShortcut(QKeySequence("Page Down"), self, activated=self._if_viewer(self.doc_viewer_tab.page_down_action))
+        QShortcut(QKeySequence("Page Up"), self, activated=self._if_viewer(self.doc_viewer_tab.page_up_action))
         QShortcut(QKeySequence("Space"), self, activated=lambda: self.on_space_scroll(False))
         QShortcut(QKeySequence("Shift+Space"), self, activated=lambda: self.on_space_scroll(True))
-        QShortcut(QKeySequence("Home"), self, activated=self.doc_viewer_tab.first_page)
-        QShortcut(QKeySequence("End"), self, activated=self.doc_viewer_tab.last_page)
-        QShortcut(QKeySequence("Ctrl+Home"), self, activated=self.doc_viewer_tab.first_page)
-        QShortcut(QKeySequence("Ctrl+End"), self, activated=self.doc_viewer_tab.last_page)
-        QShortcut(QKeySequence("Left"), self, activated=self.doc_viewer_tab.prev_page)
-        QShortcut(QKeySequence("Right"), self, activated=self.doc_viewer_tab.next_page)
-        QShortcut(QKeySequence("Ctrl+G"), self, activated=self.doc_viewer_tab.prompt_go_to_page)
+        QShortcut(QKeySequence("Home"), self, activated=self._if_viewer(self.doc_viewer_tab.first_page))
+        QShortcut(QKeySequence("End"), self, activated=self._if_viewer(self.doc_viewer_tab.last_page))
+        QShortcut(QKeySequence("Ctrl+Home"), self, activated=self._if_viewer(self.doc_viewer_tab.first_page))
+        QShortcut(QKeySequence("Ctrl+End"), self, activated=self._if_viewer(self.doc_viewer_tab.last_page))
+        QShortcut(QKeySequence("Left"), self, activated=self._if_viewer(self.doc_viewer_tab.prev_page))
+        QShortcut(QKeySequence("Right"), self, activated=self._if_viewer(self.doc_viewer_tab.next_page))
+        QShortcut(QKeySequence("Ctrl+G"), self, activated=self._if_viewer(self.doc_viewer_tab.prompt_go_to_page))
 
-        # Document, Print & Tab Shortcuts
-        QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_file_dialog)
-        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.doc_viewer_tab.save_as)
+        # Document, Print & Tab Shortcuts (Ctrl+O already bound via File->Open QAction!)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.on_save_shortcut)
         QShortcut(QKeySequence("Ctrl+P"), self, activated=self.trigger_print)
-        QShortcut(QKeySequence("Ctrl+W"), self, activated=self.doc_viewer_tab.close_current_tab)
-        QShortcut(QKeySequence("Ctrl+F4"), self, activated=self.doc_viewer_tab.close_current_tab)
-        QShortcut(QKeySequence("Ctrl+Tab"), self, activated=self.doc_viewer_tab.next_tab)
-        QShortcut(QKeySequence("Ctrl+Shift+Tab"), self, activated=self.doc_viewer_tab.prev_tab)
+        QShortcut(QKeySequence("Ctrl+W"), self, activated=self._if_viewer(self.doc_viewer_tab.close_current_tab))
+        QShortcut(QKeySequence("Ctrl+F4"), self, activated=self._if_viewer(self.doc_viewer_tab.close_current_tab))
+        QShortcut(QKeySequence("Ctrl+Tab"), self, activated=self._if_viewer(self.doc_viewer_tab.next_tab))
+        QShortcut(QKeySequence("Ctrl+Shift+Tab"), self, activated=self._if_viewer(self.doc_viewer_tab.prev_tab))
 
         # Text Selection & Copy Shortcuts
         QShortcut(QKeySequence("Ctrl+C"), self, activated=self.on_copy_shortcut)
@@ -6971,12 +7171,12 @@ class MainWindow(QMainWindow):
         # View, Reading Themes & Panels Shortcuts
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_fullscreen)
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
-        QShortcut(QKeySequence("F4"), self, activated=self.doc_viewer_tab.toggle_nav_drawer)
-        QShortcut(QKeySequence("Ctrl+Shift+B"), self, activated=self.doc_viewer_tab.toggle_nav_drawer)
-        QShortcut(QKeySequence("Ctrl+Shift+D"), self, activated=self.doc_viewer_tab.toggle_night_mode)
-        QShortcut(QKeySequence("Ctrl+Shift+E"), self, activated=self.doc_viewer_tab.toggle_sepia_mode)
-        QShortcut(QKeySequence("Ctrl+R"), self, activated=self.doc_viewer_tab.rotate_clockwise)
-        QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self.doc_viewer_tab.rotate_counter_clockwise)
+        QShortcut(QKeySequence("F4"), self, activated=self._if_viewer(self.doc_viewer_tab.toggle_nav_drawer))
+        QShortcut(QKeySequence("Ctrl+Shift+B"), self, activated=self._if_viewer(self.doc_viewer_tab.toggle_nav_drawer))
+        QShortcut(QKeySequence("Ctrl+Shift+D"), self, activated=self._if_viewer(self.doc_viewer_tab.toggle_night_mode))
+        QShortcut(QKeySequence("Ctrl+Shift+E"), self, activated=self._if_viewer(self.doc_viewer_tab.toggle_sepia_mode))
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self._if_viewer(self.doc_viewer_tab.rotate_clockwise))
+        QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self._if_viewer(self.doc_viewer_tab.rotate_counter_clockwise))
 
         # Quick App Tool Switch (Alt+1 .. Alt+8)
         for tab_i in range(9):
