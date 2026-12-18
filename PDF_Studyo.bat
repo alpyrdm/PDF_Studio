@@ -1,5 +1,8 @@
 @echo off
 title PDF Stüdyosu Masaüstü Uygulaması
-echo PDF Stüdyosu başlatılıyor, lütfen bekleyin...
-start "" pythonw "%~dp0pdf_app.py"
+if exist "%~dp0dist\PDF_Studyo\PDF_Studyo.exe" (
+    start "" "%~dp0dist\PDF_Studyo\PDF_Studyo.exe" %*
+) else (
+    start "" pythonw "%~dp0pdf_app.py" %*
+)
 exit

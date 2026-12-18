@@ -7207,12 +7207,20 @@ def main():
     window.setWindowIcon(app_icon)
     set_windows_taskbar_icon(int(window.winId()))
 
-    if len(sys.argv) > 1:
-        for arg in sys.argv[1:]:
-            if os.path.exists(arg) and arg.lower().endswith(".pdf"):
-                window.open_file_from_cmd(arg)
-
     window.show()
+
+    if len(sys.argv) > 1:
+        pdf_args = []
+        for raw_arg in sys.argv[1:]:
+            arg = os.path.abspath(raw_arg.strip().strip('"'))
+            if os.path.exists(arg) and arg.lower().endswith(".pdf"):
+                pdf_args.append(arg)
+        if pdf_args:
+            def _open_startup_pdfs():
+                for p in pdf_args:
+                    window.open_file_from_cmd(p)
+            QTimer.singleShot(50, _open_startup_pdfs)
+
     sys.exit(app.exec())
 
 
