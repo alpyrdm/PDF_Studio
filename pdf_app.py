@@ -2,6 +2,8 @@ import sys
 import os
 import io
 import re
+import json
+import datetime
 import ctypes
 import fitz  # PyMuPDF
 from PIL import Image as PilImage
@@ -16,8 +18,9 @@ from PyQt6.QtWidgets import (
     QHeaderView, QTableWidget, QTableWidgetItem, QProgressBar, QDialog, QStackedWidget,
     QButtonGroup, QToolButton, QGraphicsDropShadowEffect, QMenuBar, QMenu, QTabWidget,
     QTabBar, QGridLayout, QSizePolicy, QFontComboBox, QInputDialog, QRadioButton,
-    QDoubleSpinBox, QCheckBox
+    QDoubleSpinBox, QCheckBox, QTreeWidget, QTreeWidgetItem
 )
+from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
 from PyQt6.QtGui import (
     QPixmap, QImage, QColor, QPen, QBrush, QFont, QPainter, QPainterPath,
     QCursor, QTransform, QIcon, QKeySequence, QShortcut, QAction, QActionGroup, QDragEnterEvent, QDropEvent,
@@ -67,12 +70,26 @@ _CRISP_INK_SINGLE_LUT = [
 ]
 _CRISP_INK_RGB_LUT = _CRISP_INK_SINGLE_LUT * 3
 
+# Night Mode LUT: comfortable dark charcoal (#1E1E1E) background, soft high-contrast text (#DCDCDC)
+_DARK_SINGLE_LUT = [
+    int(30 + ((255 - _CRISP_INK_SINGLE_LUT[v]) / 255.0) * 192)
+    for v in range(256)
+]
+_DARK_RGB_LUT = _DARK_SINGLE_LUT * 3
 
-def render_crisp_pdf_qimage(page, target_phys_w, target_phys_h):
+# Sepia Mode LUT: warm e-reader parchment tone (reduces blue light strain)
+_SEPIA_RGB_LUT = (
+    [int(_CRISP_INK_SINGLE_LUT[v] * 0.97) for v in range(256)] +
+    [int(_CRISP_INK_SINGLE_LUT[v] * 0.92) for v in range(256)] +
+    [int(_CRISP_INK_SINGLE_LUT[v] * 0.82) for v in range(256)]
+)
+
+
+def render_crisp_pdf_qimage(page, target_phys_w, target_phys_h, reading_theme="normal"):
     """
     Renders a PDF page at 2x supersampling in MuPDF, downsamples with Lanczos3
     to exact 1:1 physical screen pixels (eliminating Qt scaling blur/aliasing),
-    and applies a subtle ink-density gamma curve matching Adobe Acrobat.
+    and applies ink-density / reading theme LUTs (normal, dark, sepia).
     """
     target_phys_w = max(16, int(round(target_phys_w)))
     target_phys_h = max(16, int(round(target_phys_h)))
@@ -84,11 +101,95 @@ def render_crisp_pdf_qimage(page, target_phys_w, target_phys_h):
     pil_im = PilImage.frombytes("RGB", (pix.width, pix.height), pix.samples)
     if (pix.width, pix.height) != (target_phys_w, target_phys_h):
         pil_im = pil_im.resize((target_phys_w, target_phys_h), PilImage.Resampling.LANCZOS)
-    pil_im = pil_im.point(_CRISP_INK_RGB_LUT)
+
+    if reading_theme == "dark":
+        pil_im = pil_im.point(_DARK_RGB_LUT)
+    elif reading_theme == "sepia":
+        pil_im = pil_im.point(_SEPIA_RGB_LUT)
+    else:
+        pil_im = pil_im.point(_CRISP_INK_RGB_LUT)
 
     raw = pil_im.tobytes()
     stride = target_phys_w * 3
     return QImage(raw, target_phys_w, target_phys_h, stride, QImage.Format.Format_RGB888).copy()
+
+
+# --------------------------------------------------------------------------
+# PERSISTENT RECENT FILES & LAST-READ PAGE MEMORY
+# --------------------------------------------------------------------------
+class RecentFilesStore:
+    STATE_FILE = os.path.join(os.path.expanduser("~"), ".pdf_studyo_state.json")
+    MAX_RECENT = 12
+
+    @classmethod
+    def _load(cls):
+        try:
+            if os.path.exists(cls.STATE_FILE):
+                with open(cls.STATE_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        return data
+        except Exception:
+            pass
+        return {"recent": [], "last_pages": {}}
+
+    @classmethod
+    def _save(cls, data):
+        try:
+            with open(cls.STATE_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    @classmethod
+    def record_open(cls, fpath, total_pages=0, page_idx=None):
+        abs_p = os.path.abspath(fpath)
+        data = cls._load()
+        recent = [r for r in data.get("recent", []) if os.path.abspath(r.get("path", "")) != abs_p]
+        prev_page = data.get("last_pages", {}).get(abs_p, 0)
+        cur_page = prev_page if page_idx is None else page_idx
+        recent.insert(0, {
+            "path": abs_p,
+            "filename": os.path.basename(abs_p),
+            "total_pages": total_pages,
+            "last_page": cur_page,
+            "timestamp": datetime.datetime.now().strftime("%d.%m.%Y %H:%M"),
+        })
+        data["recent"] = recent[:cls.MAX_RECENT]
+        data.setdefault("last_pages", {})[abs_p] = cur_page
+        cls._save(data)
+
+    @classmethod
+    def update_page(cls, fpath, page_idx, total_pages=None):
+        if not fpath:
+            return
+        abs_p = os.path.abspath(fpath)
+        data = cls._load()
+        data.setdefault("last_pages", {})[abs_p] = int(page_idx)
+        for r in data.get("recent", []):
+            if os.path.abspath(r.get("path", "")) == abs_p:
+                r["last_page"] = int(page_idx)
+                if total_pages is not None:
+                    r["total_pages"] = int(total_pages)
+                break
+        cls._save(data)
+
+    @classmethod
+    def get_last_page(cls, fpath):
+        abs_p = os.path.abspath(fpath)
+        data = cls._load()
+        return int(data.get("last_pages", {}).get(abs_p, 0))
+
+    @classmethod
+    def get_recent_files(cls):
+        data = cls._load()
+        return [r for r in data.get("recent", []) if os.path.exists(r.get("path", ""))]
+
+    @classmethod
+    def clear_recent(cls):
+        data = cls._load()
+        data["recent"] = []
+        cls._save(data)
 
 
 def detect_page_broken_cmap(raw_page_text):
@@ -604,6 +705,7 @@ QComboBox QAbstractItemView {
 # --------------------------------------------------------------------------
 class HomeDashboardWidget(QWidget):
     tool_selected = pyqtSignal(int)
+    file_open_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -681,22 +783,81 @@ class HomeDashboardWidget(QWidget):
 
         layout.addLayout(grid_layout)
 
-        recent_title = QLabel("En Son İşlenen Belgeler")
+        recent_header = QHBoxLayout()
+        recent_title = QLabel("En Son Açılan Belgeler")
         recent_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #FFFFFF; margin-top: 12px;")
-        layout.addWidget(recent_title)
+        recent_header.addWidget(recent_title)
+        recent_header.addStretch()
 
-        empty_card = QFrame()
-        empty_card.setObjectName("cleanCard")
-        e_layout = QHBoxLayout(empty_card)
-        e_layout.setContentsMargins(16, 16, 16, 16)
+        clear_recent_btn = QPushButton("Listeyi Temizle")
+        clear_recent_btn.setObjectName("neutralBtn")
+        clear_recent_btn.clicked.connect(self.clear_recent_list)
+        recent_header.addWidget(clear_recent_btn)
+        layout.addLayout(recent_header)
 
-        e_lbl = QLabel("Henüz işlenmiş belge bulunmuyor. Yukarıdaki araçlardan birini seçerek başlayabilirsiniz.")
-        e_lbl.setStyleSheet("color: #777777; font-size: 12px;")
-        e_layout.addWidget(e_lbl)
-        e_layout.addStretch()
-
-        layout.addWidget(empty_card)
+        self.recent_container = QWidget()
+        self.recent_layout = QVBoxLayout(self.recent_container)
+        self.recent_layout.setContentsMargins(0, 0, 0, 0)
+        self.recent_layout.setSpacing(6)
+        layout.addWidget(self.recent_container)
         layout.addStretch()
+
+        self.refresh_recent_files()
+
+    def clear_recent_list(self):
+        RecentFilesStore.clear_recent()
+        self.refresh_recent_files()
+
+    def refresh_recent_files(self):
+        while self.recent_layout.count():
+            item = self.recent_layout.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+
+        recents = RecentFilesStore.get_recent_files()
+        if not recents:
+            empty_card = QFrame()
+            empty_card.setObjectName("cleanCard")
+            e_layout = QHBoxLayout(empty_card)
+            e_layout.setContentsMargins(16, 14, 16, 14)
+            e_lbl = QLabel("Henüz açılmış belge bulunmuyor. Bir PDF açtığınızda burada görünecek ve kaldığınız sayfa hatırlanacaktır.")
+            e_lbl.setStyleSheet("color: #777777; font-size: 12px;")
+            e_layout.addWidget(e_lbl)
+            e_layout.addStretch()
+            self.recent_layout.addWidget(empty_card)
+            return
+
+        for entry in recents[:6]:
+            card = QFrame()
+            card.setObjectName("cleanCard")
+            row_l = QHBoxLayout(card)
+            row_l.setContentsMargins(14, 10, 14, 10)
+            row_l.setSpacing(12)
+
+            info_l = QVBoxLayout()
+            info_l.setSpacing(2)
+            fname_lbl = QLabel(entry.get("filename", ""))
+            fname_lbl.setStyleSheet("font-size: 13px; font-weight: bold; color: #FFFFFF;")
+            info_l.addWidget(fname_lbl)
+
+            fpath = entry.get("path", "")
+            last_p = entry.get("last_page", 0) + 1
+            total_p = entry.get("total_pages", 0)
+            page_txt = f"Kaldığınız yer: Sayfa {last_p} / {total_p}" if total_p > 0 else ""
+            ts_txt = entry.get("timestamp", "")
+            meta_lbl = QLabel(f"{page_txt}   •   {ts_txt}   •   {os.path.dirname(fpath)}")
+            meta_lbl.setStyleSheet("color: #888888; font-size: 11px;")
+            info_l.addWidget(meta_lbl)
+
+            row_l.addLayout(info_l, stretch=1)
+
+            open_btn = QPushButton("Devam Et" if last_p > 1 else "Aç")
+            open_btn.setObjectName("neutralBtn")
+            open_btn.clicked.connect(lambda _, p=fpath: self.file_open_requested.emit(p))
+            row_l.addWidget(open_btn)
+
+            self.recent_layout.addWidget(card)
 
 
 # --------------------------------------------------------------------------
@@ -793,10 +954,209 @@ class ViewerWheelFilter(QObject):
                         return True
         return super().eventFilter(obj, event)
 
+
+class SelectablePdfPageLabel(QLabel):
+    """Interactive PDF page label supporting mouse-drag text selection, double-click word select, and Ctrl+C copy."""
+    def __init__(self, page_idx, viewer, parent=None):
+        super().__init__(parent)
+        self.page_idx = page_idx
+        self.viewer = viewer
+        self.is_loaded = False
+        self._selecting = False
+        self._sel_start_pdf = None
+        self._sel_end_pdf = None
+        self.selected_rects_pdf = []
+        self.selected_text = ""
+        self._words_cache = None
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.IBeamCursor)
+        self.setMouseTracking(False)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._show_context_menu)
+
+    def _get_page(self):
+        curr = self.viewer.get_current_doc()
+        if curr and curr.doc and 0 <= self.page_idx < len(curr.doc):
+            return curr.doc[self.page_idx]
+        return None
+
+    def _get_words(self):
+        if self._words_cache is None:
+            page = self._get_page()
+            if not page:
+                return []
+            try:
+                raw_txt = page.get_text()
+                has_pct, has_semi = detect_page_broken_cmap(raw_txt)
+                words = []
+                for w in page.get_text("words"):
+                    txt = repair_corrupted_pdf_text(w[4], has_pct, has_semi)
+                    words.append((w[0], w[1], w[2], w[3], txt, w[5], w[6]))
+                self._words_cache = words
+            except Exception:
+                self._words_cache = []
+        return self._words_cache
+
+    def _widget_to_pdf(self, pt):
+        page = self._get_page()
+        if not page or self.width() <= 0 or self.height() <= 0:
+            return QPointF(0, 0)
+        px = pt.x() * (page.rect.width / self.width())
+        py = pt.y() * (page.rect.height / self.height())
+        return QPointF(px, py)
+
+    def clear_selection(self):
+        if self.selected_rects_pdf or self.selected_text:
+            self.selected_rects_pdf = []
+            self.selected_text = ""
+            self.update()
+
+    def select_all_text(self):
+        words = self._get_words()
+        if not words:
+            return
+        self.selected_rects_pdf = [QRectF(w[0], w[1], w[2] - w[0], w[3] - w[1]) for w in words]
+        lines = []
+        cur_key = None
+        cur_line = []
+        for w in words:
+            key = (w[5], w[6])
+            if cur_key is not None and key != cur_key:
+                lines.append(" ".join(cur_line))
+                cur_line = []
+            cur_key = key
+            cur_line.append(w[4])
+        if cur_line:
+            lines.append(" ".join(cur_line))
+        self.selected_text = "\n".join(lines)
+        self.update()
+
+    def _update_selection_from_points(self, p1, p2):
+        words = self._get_words()
+        if not words:
+            return
+        # Normalize reading order (top-to-bottom, left-to-right)
+        if p1.y() > p2.y() + 6 or (abs(p1.y() - p2.y()) <= 6 and p1.x() > p2.x()):
+            start_pt, end_pt = p2, p1
+        else:
+            start_pt, end_pt = p1, p2
+
+        # Find nearest word indices to start_pt and end_pt
+        def nearest_word_idx(pt):
+            best_i = -1
+            best_d = float("inf")
+            for i, w in enumerate(words):
+                x0, y0, x1, y1 = w[0], w[1], w[2], w[3]
+                cx = max(x0, min(pt.x(), x1))
+                cy = max(y0, min(pt.y(), y1))
+                d = (pt.x() - cx) ** 2 + ((pt.y() - cy) * 2.5) ** 2
+                if d < best_d:
+                    best_d = d
+                    best_i = i
+            return best_i if best_d < 900 else -1
+
+        i1 = nearest_word_idx(start_pt)
+        i2 = nearest_word_idx(end_pt)
+        if i1 < 0 or i2 < 0:
+            # Fallback to bounding rectangle intersection
+            sel_r = QRectF(p1, p2).normalized()
+            chosen = [w for w in words if sel_r.intersects(QRectF(w[0], w[1], w[2] - w[0], w[3] - w[1]))]
+        else:
+            lo, hi = min(i1, i2), max(i1, i2)
+            chosen = words[lo:hi + 1]
+
+        self.selected_rects_pdf = [QRectF(w[0], w[1], w[2] - w[0], w[3] - w[1]) for w in chosen]
+        lines = []
+        cur_key = None
+        cur_line = []
+        for w in chosen:
+            key = (w[5], w[6])
+            if cur_key is not None and key != cur_key:
+                lines.append(" ".join(cur_line))
+                cur_line = []
+            cur_key = key
+            cur_line.append(w[4])
+        if cur_line:
+            lines.append(" ".join(cur_line))
+        self.selected_text = "\n".join(lines)
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.viewer.clear_all_selections()
+            self._selecting = True
+            self._sel_start_pdf = self._widget_to_pdf(event.position())
+            self._sel_end_pdf = self._sel_start_pdf
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._selecting and self._sel_start_pdf is not None:
+            self._sel_end_pdf = self._widget_to_pdf(event.position())
+            if (self._sel_end_pdf - self._sel_start_pdf).manhattanLength() > 3.0:
+                self._update_selection_from_points(self._sel_start_pdf, self._sel_end_pdf)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._selecting:
+            self._selecting = False
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.viewer.clear_all_selections()
+            pt = self._widget_to_pdf(event.position())
+            for w in self._get_words():
+                r = QRectF(w[0], w[1], w[2] - w[0], w[3] - w[1])
+                if r.adjusted(-2, -2, 2, 2).contains(pt):
+                    self.selected_rects_pdf = [r]
+                    self.selected_text = w[4]
+                    self.update()
+                    break
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def _show_context_menu(self, pos):
+        menu = QMenu(self)
+        if self.selected_text:
+            act_copy = QAction("Kopyala	Ctrl+C", self)
+            act_copy.triggered.connect(self.viewer.copy_selected_text)
+            menu.addAction(act_copy)
+            menu.addSeparator()
+        act_sel_all = QAction("Sayfadaki Tüm Metni Seç	Ctrl+A", self)
+        act_sel_all.triggered.connect(self.viewer.select_all_current_page_text)
+        menu.addAction(act_sel_all)
+        act_print = QAction("Yazdır...	Ctrl+P", self)
+        act_print.triggered.connect(self.viewer.print_document)
+        menu.addAction(act_print)
+        menu.exec(self.mapToGlobal(pos))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.selected_rects_pdf:
+            page = self._get_page()
+            if not page or page.rect.width <= 0 or page.rect.height <= 0:
+                return
+            sx = self.width() / page.rect.width
+            sy = self.height() / page.rect.height
+            painter = QPainter(self)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 120, 215, 85))
+            for r in self.selected_rects_pdf:
+                painter.drawRect(QRectF(r.left() * sx, r.top() * sy, r.width() * sx, r.height() * sy))
+            painter.end()
+
 class PdfDocumentViewerTab(QWidget):
     action_triggered = pyqtSignal(str, str)
     toggle_sidebar_signal = pyqtSignal()
     search_updated = pyqtSignal(int, int)
+    recent_files_changed = pyqtSignal()
 
     def __init__(self, status_callback):
         super().__init__()
@@ -806,6 +1166,11 @@ class PdfDocumentViewerTab(QWidget):
         self.search_term = ""
         self.search_results = []
         self.current_search_idx = -1
+        self.reading_theme = "normal"  # "normal", "dark", "sepia"
+        self._thumb_load_idx = 0
+        self._thumb_timer = QTimer(self)
+        self._thumb_timer.setInterval(15)
+        self._thumb_timer.timeout.connect(self._load_next_thumb_batch)
         self.init_ui()
 
     def init_ui(self):
@@ -958,11 +1323,47 @@ class PdfDocumentViewerTab(QWidget):
         self.act_scroll_jump.setEnabled(False)
         self.act_scroll_jump.toggled.connect(self.toggle_scroll_jump)
         view_menu.addAction(self.act_scroll_jump)
-        
+
+        view_menu.addSeparator()
+
+        theme_menu = view_menu.addMenu("Okuma Teması")
+        self.theme_group = QActionGroup(self)
+        self.theme_group.setExclusive(True)
+
+        self.act_theme_normal = QAction("☀ Normal (Açık)", self)
+        self.act_theme_normal.setCheckable(True)
+        self.act_theme_normal.setChecked(True)
+        self.act_theme_normal.triggered.connect(lambda: self.set_reading_theme("normal"))
+        self.theme_group.addAction(self.act_theme_normal)
+        theme_menu.addAction(self.act_theme_normal)
+
+        self.act_theme_dark = QAction("🌙 Gece Modu (Karanlık)	Ctrl+Shift+D", self)
+        self.act_theme_dark.setCheckable(True)
+        self.act_theme_dark.triggered.connect(lambda: self.set_reading_theme("dark"))
+        self.theme_group.addAction(self.act_theme_dark)
+        theme_menu.addAction(self.act_theme_dark)
+
+        self.act_theme_sepia = QAction("📜 Sepya (Göz Koruma)	Ctrl+Shift+E", self)
+        self.act_theme_sepia.setCheckable(True)
+        self.act_theme_sepia.triggered.connect(lambda: self.set_reading_theme("sepia"))
+        self.theme_group.addAction(self.act_theme_sepia)
+        theme_menu.addAction(self.act_theme_sepia)
+
         view_btn.setMenu(view_menu)
         tb_layout.addWidget(view_btn)
 
-        tb_layout.addSpacing(6)
+        self.nav_panel_btn = QPushButton("☰ Panel")
+        self.nav_panel_btn.setObjectName("neutralBtn")
+        self.nav_panel_btn.setCheckable(True)
+        self.nav_panel_btn.setToolTip("İçindekiler ve Sayfa Önizleme Panelini Aç / Kapat (F4)")
+        self.nav_panel_btn.clicked.connect(self.toggle_nav_drawer)
+        tb_layout.addWidget(self.nav_panel_btn)
+
+        print_btn = QPushButton("Yazdır")
+        print_btn.setObjectName("neutralBtn")
+        print_btn.setToolTip("Belgeyi Yazdır (Ctrl+P)")
+        print_btn.clicked.connect(self.print_document)
+        tb_layout.addWidget(print_btn)
 
         save_btn = QPushButton("Farklı Kaydet")
         save_btn.setObjectName("neutralBtn")
@@ -1025,7 +1426,54 @@ class PdfDocumentViewerTab(QWidget):
         self.pages_container.hide()
 
         self.scroll_area.setWidget(center_widget)
-        layout.addWidget(self.scroll_area, stretch=1)
+
+        # Collapsible Left Navigation Drawer (İçindekiler / Sayfalar)
+        self.nav_drawer = QTabWidget()
+        self.nav_drawer.setFixedWidth(220)
+        self.nav_drawer.setStyleSheet(
+            "QTabWidget::pane { background-color: #161616; border-right: 1px solid #2A2A2A; }"
+            "QTabBar::tab { background-color: #1C1C1C; color: #999999; padding: 6px 12px; border: none; font-size: 11px; }"
+            "QTabBar::tab:selected { background-color: #262626; color: #FFFFFF; font-weight: bold; border-bottom: 2px solid #D32F2F; }"
+        )
+
+        # Tab 1: Bookmarks (İçindekiler)
+        self.toc_tree = QTreeWidget()
+        self.toc_tree.setHeaderHidden(True)
+        self.toc_tree.setStyleSheet(
+            "QTreeWidget { background-color: #161616; color: #DDDDDD; border: none; font-size: 12px; padding: 4px; }"
+            "QTreeWidget::item { padding: 4px 2px; }"
+            "QTreeWidget::item:selected { background-color: #D32F2F; color: #FFFFFF; border-radius: 3px; }"
+            "QTreeWidget::item:hover { background-color: #242424; }"
+        )
+        self.toc_tree.itemClicked.connect(self._on_toc_item_clicked)
+        self.nav_drawer.addTab(self.toc_tree, "İçindekiler")
+
+        # Tab 2: Page Thumbnails (Sayfalar)
+        self.thumb_list = QListWidget()
+        self.thumb_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.thumb_list.setIconSize(QSize(130, 175))
+        self.thumb_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.thumb_list.setMovement(QListWidget.Movement.Static)
+        self.thumb_list.setSpacing(10)
+        self.thumb_list.setStyleSheet(
+            "QListWidget { background-color: #161616; color: #CCCCCC; border: none; padding: 6px; }"
+            "QListWidget::item { padding: 4px; border-radius: 4px; }"
+            "QListWidget::item:selected { background-color: #D32F2F; color: #FFFFFF; }"
+            "QListWidget::item:hover { background-color: #252525; }"
+        )
+        self.thumb_list.itemClicked.connect(self._on_thumb_item_clicked)
+        self.nav_drawer.addTab(self.thumb_list, "Sayfalar")
+
+        self.nav_drawer.hide()
+
+        self.viewer_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.viewer_splitter.setHandleWidth(2)
+        self.viewer_splitter.setStyleSheet("QSplitter::handle { background-color: #2A2A2A; }")
+        self.viewer_splitter.addWidget(self.nav_drawer)
+        self.viewer_splitter.addWidget(self.scroll_area)
+        self.viewer_splitter.setStretchFactor(0, 0)
+        self.viewer_splitter.setStretchFactor(1, 1)
+        layout.addWidget(self.viewer_splitter, stretch=1)
         
         # Connect scrollbar for lazy loading
         self.scroll_area.verticalScrollBar().valueChanged.connect(self.check_visibility)
@@ -1063,6 +1511,11 @@ class PdfDocumentViewerTab(QWidget):
 
         try:
             doc_obj = OpenPdfDocument(fpath)
+            saved_pg = RecentFilesStore.get_last_page(fpath)
+            if 0 <= saved_pg < len(doc_obj.doc):
+                doc_obj.current_page_idx = saved_pg
+            RecentFilesStore.record_open(fpath, total_pages=len(doc_obj.doc), page_idx=doc_obj.current_page_idx)
+            self.recent_files_changed.emit()
             self.documents.append(doc_obj)
             tab_idx = len(self.documents) - 1
 
@@ -1102,11 +1555,13 @@ class PdfDocumentViewerTab(QWidget):
     def switch_doc_tab(self, index):
         if 0 <= index < len(self.documents):
             self.active_doc_idx = index
-            QTimer.singleShot(20, self.render_current_page)
+            QTimer.singleShot(20, self.init_page_widgets)
 
     def close_doc_tab(self, index):
         if 0 <= index < len(self.documents):
             closed_doc = self.documents.pop(index)
+            RecentFilesStore.update_page(closed_doc.fpath, closed_doc.current_page_idx, len(closed_doc.doc))
+            self.recent_files_changed.emit()
             try:
                 closed_doc.doc.close()
             except Exception:
@@ -1409,15 +1864,16 @@ class PdfDocumentViewerTab(QWidget):
             layout = QVBoxLayout(frame)
             layout.setContentsMargins(0, 0, 0, 0)
             
-            lbl = QLabel()
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.is_loaded = False
+            lbl = SelectablePdfPageLabel(i, self)
             layout.addWidget(lbl)
             
             self.pages_layout.addWidget(frame)
             self.page_widgets.append((frame, lbl))
             
         self.render_current_page()
+        self.populate_nav_drawer()
+        if curr.current_page_idx > 0:
+            QTimer.singleShot(50, lambda idx=curr.current_page_idx: self.go_to_page(idx, announce=True))
 
     def apply_view_mode(self):
         curr = self.get_current_doc()
@@ -1484,6 +1940,7 @@ class PdfDocumentViewerTab(QWidget):
                 curr.current_page_idx = closest_page_idx
                 self.page_lbl.setText(f"{curr.current_page_idx + 1} / {len(curr.doc)}")
                 self.status_callback(f"{curr.filename} - Sayfa {curr.current_page_idx + 1}")
+                RecentFilesStore.update_page(curr.fpath, curr.current_page_idx, len(curr.doc))
                 
         finally:
             self._in_check_visibility = False
@@ -1499,7 +1956,7 @@ class PdfDocumentViewerTab(QWidget):
         phys_w = max(16, int(round(logical_w * dpr)))
         phys_h = max(16, int(round(logical_h * dpr)))
 
-        img = render_crisp_pdf_qimage(page, phys_w, phys_h)
+        img = render_crisp_pdf_qimage(page, phys_w, phys_h, reading_theme=self.reading_theme)
 
         if self.search_term and hasattr(self, 'search_results') and self.search_results:
             sx = phys_w / max(1.0, page.rect.width)
@@ -1573,8 +2030,8 @@ class PdfDocumentViewerTab(QWidget):
                 self.zoom_combo.setEditText(f"{zoom_pct}%")
             self.zoom_combo.blockSignals(False)
 
+        self.page_lbl.setText(f"{curr.current_page_idx + 1} / {len(curr.doc)}")
         if not self.continuous_mode:
-            self.page_lbl.setText(f"{curr.current_page_idx + 1} / {len(curr.doc)}")
             self.status_callback(f"{curr.filename} - Sayfa {curr.current_page_idx + 1}")
         
         self.apply_view_mode()
@@ -1605,6 +2062,195 @@ class PdfDocumentViewerTab(QWidget):
             else:
                 target_frame = self.page_widgets[curr.current_page_idx][0]
                 QTimer.singleShot(10, lambda: self.scroll_area.verticalScrollBar().setValue(target_frame.geometry().top()))
+
+    def go_to_page(self, page_idx, announce=False):
+        curr = self.get_current_doc()
+        if not curr or not curr.doc:
+            return
+        page_idx = max(0, min(len(curr.doc) - 1, int(page_idx)))
+        curr.current_page_idx = page_idx
+        self.page_lbl.setText(f"{page_idx + 1} / {len(curr.doc)}")
+        RecentFilesStore.update_page(curr.fpath, page_idx, len(curr.doc))
+        if self.continuous_mode and page_idx < len(self.page_widgets):
+            target_frame = self.page_widgets[page_idx][0]
+            self.scroll_area.verticalScrollBar().setValue(target_frame.geometry().top())
+        else:
+            self.render_current_page()
+            self.scroll_area.verticalScrollBar().setValue(0)
+        if announce:
+            self.status_callback(f"Kaldığınız sayfadan devam ediliyor: Sayfa {page_idx + 1}")
+
+    def clear_all_selections(self):
+        for _, lbl in self.page_widgets:
+            if isinstance(lbl, SelectablePdfPageLabel):
+                lbl.clear_selection()
+
+    def copy_selected_text(self):
+        parts = []
+        for _, lbl in self.page_widgets:
+            if isinstance(lbl, SelectablePdfPageLabel) and lbl.selected_text:
+                parts.append(lbl.selected_text)
+        if parts:
+            full = "\n".join(parts)
+            QApplication.clipboard().setText(full)
+            self.status_callback(f"Seçili metin panoya kopyalandı ({len(full)} karakter).")
+            return True
+        return False
+
+    def select_all_current_page_text(self):
+        curr = self.get_current_doc()
+        if not curr or not curr.doc:
+            return
+        self.clear_all_selections()
+        idx = curr.current_page_idx
+        if 0 <= idx < len(self.page_widgets):
+            lbl = self.page_widgets[idx][1]
+            if isinstance(lbl, SelectablePdfPageLabel):
+                lbl.select_all_text()
+                self.status_callback(f"Sayfa {idx + 1} metni seçildi (Ctrl+C ile kopyalayabilirsiniz).")
+
+    def set_reading_theme(self, theme):
+        self.reading_theme = theme
+        if hasattr(self, "act_theme_normal"):
+            self.act_theme_normal.setChecked(theme == "normal")
+            self.act_theme_dark.setChecked(theme == "dark")
+            self.act_theme_sepia.setChecked(theme == "sepia")
+        bg_map = {"normal": "#FFFFFF", "dark": "#1E1E1E", "sepia": "#F7EBD1"}
+        frame_bg = bg_map.get(theme, "#FFFFFF")
+        for frame, lbl in self.page_widgets:
+            frame.setStyleSheet(f"background-color: {frame_bg}; border-radius: 2px;")
+            lbl.is_loaded = False
+        QTimer.singleShot(0, self.check_visibility)
+        labels = {"normal": "Normal (Açık)", "dark": "Gece Modu (Karanlık)", "sepia": "Sepya (Göz Koruma)"}
+        self.status_callback(f"Okuma Teması: {labels.get(theme, theme)}")
+
+    def toggle_night_mode(self):
+        self.set_reading_theme("normal" if self.reading_theme == "dark" else "dark")
+
+    def toggle_sepia_mode(self):
+        self.set_reading_theme("normal" if self.reading_theme == "sepia" else "sepia")
+
+    def toggle_nav_drawer(self):
+        visible = not self.nav_drawer.isVisible()
+        self.nav_drawer.setVisible(visible)
+        if hasattr(self, "nav_panel_btn"):
+            self.nav_panel_btn.setChecked(visible)
+        if visible:
+            self.populate_nav_drawer()
+        QTimer.singleShot(30, self.render_current_page)
+
+    def populate_nav_drawer(self):
+        self._thumb_timer.stop()
+        self.toc_tree.clear()
+        self.thumb_list.clear()
+        curr = self.get_current_doc()
+        if not curr or not curr.doc:
+            return
+
+        # 1. Populate Bookmarks (TOC)
+        toc = curr.doc.get_toc()
+        if not toc:
+            empty_it = QTreeWidgetItem(["Bu belgede içindekiler yok."])
+            empty_it.setDisabled(True)
+            self.toc_tree.addTopLevelItem(empty_it)
+        else:
+            stack = []
+            for level, title, page_num in toc:
+                node = QTreeWidgetItem([title])
+                node.setData(0, Qt.ItemDataRole.UserRole, max(0, page_num - 1))
+                while stack and stack[-1][0] >= level:
+                    stack.pop()
+                if stack:
+                    stack[-1][1].addChild(node)
+                else:
+                    self.toc_tree.addTopLevelItem(node)
+                stack.append((level, node))
+            self.toc_tree.expandToDepth(1)
+
+        # 2. Populate Thumbnail placeholders and lazy-render via timer
+        for i in range(len(curr.doc)):
+            item = QListWidgetItem(f"Sayfa {i + 1}")
+            item.setData(Qt.ItemDataRole.UserRole, i)
+            self.thumb_list.addItem(item)
+        self._thumb_load_idx = 0
+        if self.nav_drawer.isVisible():
+            self._thumb_timer.start()
+
+    def _load_next_thumb_batch(self):
+        curr = self.get_current_doc()
+        if not curr or not curr.doc or not self.nav_drawer.isVisible():
+            self._thumb_timer.stop()
+            return
+        end_idx = min(len(curr.doc), self._thumb_load_idx + 4)
+        for i in range(self._thumb_load_idx, end_idx):
+            try:
+                page = curr.doc[i]
+                pix = page.get_pixmap(dpi=36, alpha=False)
+                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format.Format_RGB888).copy()
+                icon_pix = QPixmap.fromImage(img).scaled(130, 175, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                it = self.thumb_list.item(i)
+                if it:
+                    it.setIcon(QIcon(icon_pix))
+            except Exception:
+                pass
+        self._thumb_load_idx = end_idx
+        if self._thumb_load_idx >= len(curr.doc):
+            self._thumb_timer.stop()
+
+    def _on_toc_item_clicked(self, item, column):
+        pg = item.data(0, Qt.ItemDataRole.UserRole)
+        if pg is not None:
+            self.go_to_page(int(pg))
+
+    def _on_thumb_item_clicked(self, item):
+        pg = item.data(Qt.ItemDataRole.UserRole)
+        if pg is not None:
+            self.go_to_page(int(pg))
+
+    def print_document(self):
+        curr = self.get_current_doc()
+        if not curr or not curr.doc:
+            QMessageBox.information(self, "Yazdır", "Yazdırılacak açık bir PDF belgesi bulunmuyor.")
+            return
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setDocName(curr.filename)
+        dlg = QPrintDialog(printer, self)
+        dlg.setMinMax(1, len(curr.doc))
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        try:
+            total = len(curr.doc)
+            if printer.printRange() == QPrinter.PrintRange.PageRange:
+                start_p = max(0, printer.fromPage() - 1)
+                end_p = min(total - 1, printer.toPage() - 1)
+                page_indices = list(range(start_p, end_p + 1))
+            elif printer.printRange() == QPrinter.PrintRange.CurrentPage:
+                page_indices = [curr.current_page_idx]
+            else:
+                page_indices = list(range(total))
+
+            painter = QPainter(printer)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            page_rect = printer.pageRect(QPrinter.Unit.DevicePixel)
+
+            for idx_pos, p_idx in enumerate(page_indices):
+                if idx_pos > 0:
+                    printer.newPage()
+                page = curr.doc[p_idx]
+                pix = page.get_pixmap(dpi=300, alpha=False)
+                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format.Format_RGB888).copy()
+                scale = min(page_rect.width() / max(1, img.width()), page_rect.height() / max(1, img.height()))
+                draw_w = img.width() * scale
+                draw_h = img.height() * scale
+                dx = (page_rect.width() - draw_w) / 2.0
+                dy = (page_rect.height() - draw_h) / 2.0
+                painter.drawImage(QRectF(dx, dy, draw_w, draw_h), img)
+
+            painter.end()
+            self.status_callback(f"Yazdırma gönderildi ({len(page_indices)} sayfa): {curr.filename}")
+        except Exception as e:
+            QMessageBox.critical(self, "Yazdırma Hatası", f"Belge yazdırılamadı:\n{str(e)}")
 
     def save_as(self):
         curr = self.get_current_doc()
@@ -4320,11 +4966,13 @@ class MainWindow(QMainWindow):
 
         self.home_dash = HomeDashboardWidget()
         self.home_dash.tool_selected.connect(self.switch_tab)
+        self.home_dash.file_open_requested.connect(self.open_file_from_cmd)
 
         self.doc_viewer_tab = PdfDocumentViewerTab(self.show_status)
         self.doc_viewer_tab.action_triggered.connect(self.handle_viewer_action)
         self.doc_viewer_tab.toggle_sidebar_signal.connect(self.toggle_sidebar)
         self.doc_viewer_tab.search_updated.connect(self.update_search_count)
+        self.doc_viewer_tab.recent_files_changed.connect(self.home_dash.refresh_recent_files)
 
         self.merger_tab = PdfMergerTab(self.show_status)
         self.page_mgr_tab = PageManagerTab(self.show_status)
@@ -4390,6 +5038,10 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self.open_file_dialog)
         file_menu.addAction(open_action)
 
+        print_action = QAction("Yazdır...	Ctrl+P", self)
+        print_action.triggered.connect(self.trigger_print)
+        file_menu.addAction(print_action)
+
         file_menu.addSeparator()
         exit_action = QAction("Çıkış", self)
         exit_action.setShortcut(QKeySequence.StandardKey.Quit)
@@ -4397,6 +5049,10 @@ class MainWindow(QMainWindow):
         file_menu.addAction(exit_action)
 
         help_menu = menubar.addMenu("Yardım")
+
+        shortcuts_action = QAction("Klavye Kısayolları	F1", self)
+        shortcuts_action.triggered.connect(self.show_shortcuts_dialog)
+        help_menu.addAction(shortcuts_action)
 
         about_action = QAction("PDF Stüdyosu Hakkında", self)
         about_action.triggered.connect(self.show_about)
@@ -4460,12 +5116,108 @@ class MainWindow(QMainWindow):
     def toggle_sidebar(self):
         self.sidebar.setVisible(not self.sidebar.isVisible())
 
+    def closeEvent(self, event):
+        if hasattr(self, "doc_viewer_tab"):
+            for d in self.doc_viewer_tab.documents:
+                RecentFilesStore.update_page(d.fpath, d.current_page_idx, len(d.doc))
+        super().closeEvent(event)
+
+    def trigger_print(self):
+        if hasattr(self, "doc_viewer_tab"):
+            self.doc_viewer_tab.print_document()
+
+    def _is_typing_in_input(self):
+        fw = QApplication.focusWidget()
+        return isinstance(fw, (QLineEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox))
+
+    def on_copy_shortcut(self):
+        if self._is_typing_in_input():
+            fw = QApplication.focusWidget()
+            if hasattr(fw, "copy"):
+                fw.copy()
+            return
+        if hasattr(self, "stack") and self.stack.currentIndex() == 1:
+            self.doc_viewer_tab.copy_selected_text()
+
+    def on_select_all_shortcut(self):
+        if self._is_typing_in_input():
+            fw = QApplication.focusWidget()
+            if hasattr(fw, "selectAll"):
+                fw.selectAll()
+            return
+        if hasattr(self, "stack") and self.stack.currentIndex() == 1:
+            self.doc_viewer_tab.select_all_current_page_text()
+
+    def on_space_scroll(self, reverse=False):
+        if self._is_typing_in_input():
+            return
+        if hasattr(self, "stack") and self.stack.currentIndex() == 1:
+            if reverse:
+                self.doc_viewer_tab.page_up_action()
+            else:
+                self.doc_viewer_tab.page_down_action()
+
     def on_escape_pressed(self):
         if self.isFullScreen():
             self.showNormal()
-        elif hasattr(self, 'search_edit') and self.search_edit.text():
+        elif hasattr(self, "doc_viewer_tab"):
+            self.doc_viewer_tab.clear_all_selections()
+        if hasattr(self, 'search_edit') and self.search_edit.text():
             self.search_edit.clear()
             self.setFocus()
+
+    def show_shortcuts_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Klavye Kısayolları - PDF Stüdyosu")
+        dlg.setMinimumSize(520, 520)
+        lay = QVBoxLayout(dlg)
+        title = QLabel("Klavye Kısayolları Rehberi")
+        title.setStyleSheet("font-size: 15px; font-weight: bold; color: #FFFFFF; margin-bottom: 6px;")
+        lay.addWidget(title)
+
+        shortcuts_data = [
+            ("Ctrl + O", "PDF Belgesi Aç"),
+            ("Ctrl + S", "Farklı Kaydet"),
+            ("Ctrl + P", "Belgeyi Yazdır"),
+            ("Ctrl + W / Ctrl + F4", "Aktif Belge Sekmesini Kapat"),
+            ("Ctrl + Tab / Ctrl + Shift + Tab", "Açık PDF Sekmeleri Arasında Geçiş"),
+            ("Ctrl + C / Ctrl + A", "Seçili Metni Kopyala / Sayfadaki Tüm Metni Seç"),
+            ("Ctrl + F / F3 / Shift + F3", "Belgede Ara / Sonraki / Önceki Sonuç"),
+            ("Ctrl + Fare Tekerleği", "İmleç Odaklı Yakınlaştır / Uzaklaştır"),
+            ("Ctrl + + / Ctrl + -", "Yakınlaştır / Uzaklaştır"),
+            ("Ctrl + 0 / Ctrl + 1 / Ctrl + 2", "Sayfayı Sığdır / %100 Gerçek Boyut / Genişliğe Sığdır"),
+            ("Space / Shift + Space", "Bir Ekran Aşağı / Yukarı Kaydır"),
+            ("Page Down / Page Up / Sol / Sağ", "Sonraki / Önceki Sayfa"),
+            ("Home / End / Ctrl + G", "İlk Sayfa / Son Sayfa / Sayfaya Git"),
+            ("Ctrl + R / Ctrl + Shift + R", "Sayfayı 90° Sağa / Sola Döndür"),
+            ("F4 / Ctrl + Shift + B", "İçindekiler & Sayfa Önizleme Panelini Aç / Kapat"),
+            ("Ctrl + Shift + D", "Gece Okuma Modu (Karanlık) Aç / Kapat"),
+            ("Ctrl + Shift + E", "Sepya Okuma Modu (Göz Koruma) Aç / Kapat"),
+            ("Ctrl + B", "Sol Uygulama Kenar Çubuğunu Gizle / Göster"),
+            ("F11 / Escape", "Tam Ekran Aç / Kapat / Seçimi ve Aramayı Temizle"),
+            ("Alt + 1 ... Alt + 8", "Uygulama Araçları Arasında Hızlı Geçiş"),
+            ("F1", "Bu Kısayol Rehberini Aç"),
+        ]
+
+        tbl = QTableWidget(len(shortcuts_data), 2)
+        tbl.setHorizontalHeaderLabels(["Kısayol", "İşlev"])
+        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        tbl.verticalHeader().setVisible(False)
+        tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        for row_i, (k, desc) in enumerate(shortcuts_data):
+            k_item = QTableWidgetItem(k)
+            k_item.setForeground(QColor("#EF5350"))
+            tbl.setItem(row_i, 0, k_item)
+            tbl.setItem(row_i, 1, QTableWidgetItem(desc))
+        lay.addWidget(tbl)
+
+        close_btn = QPushButton("Kapat")
+        close_btn.setObjectName("primaryRedBtn")
+        close_btn.clicked.connect(dlg.accept)
+        lay.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
+        dlg.exec()
 
     def setup_shortcuts(self):
         # Zoom Shortcuts
@@ -4476,10 +5228,12 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+0"), self, activated=self.doc_viewer_tab.reset_to_fit_page)
         QShortcut(QKeySequence("Ctrl+1"), self, activated=self.doc_viewer_tab.reset_to_actual_size)
         QShortcut(QKeySequence("Ctrl+2"), self, activated=self.doc_viewer_tab.reset_to_fit_width)
-        
+
         # Page Navigation Shortcuts
         QShortcut(QKeySequence("Page Down"), self, activated=self.doc_viewer_tab.page_down_action)
         QShortcut(QKeySequence("Page Up"), self, activated=self.doc_viewer_tab.page_up_action)
+        QShortcut(QKeySequence("Space"), self, activated=lambda: self.on_space_scroll(False))
+        QShortcut(QKeySequence("Shift+Space"), self, activated=lambda: self.on_space_scroll(True))
         QShortcut(QKeySequence("Home"), self, activated=self.doc_viewer_tab.first_page)
         QShortcut(QKeySequence("End"), self, activated=self.doc_viewer_tab.last_page)
         QShortcut(QKeySequence("Ctrl+Home"), self, activated=self.doc_viewer_tab.first_page)
@@ -4487,24 +5241,38 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Left"), self, activated=self.doc_viewer_tab.prev_page)
         QShortcut(QKeySequence("Right"), self, activated=self.doc_viewer_tab.next_page)
         QShortcut(QKeySequence("Ctrl+G"), self, activated=self.doc_viewer_tab.prompt_go_to_page)
-        
-        # Document & Tab Shortcuts
+
+        # Document, Print & Tab Shortcuts
         QShortcut(QKeySequence("Ctrl+O"), self, activated=self.open_file_dialog)
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.doc_viewer_tab.save_as)
+        QShortcut(QKeySequence("Ctrl+P"), self, activated=self.trigger_print)
         QShortcut(QKeySequence("Ctrl+W"), self, activated=self.doc_viewer_tab.close_current_tab)
         QShortcut(QKeySequence("Ctrl+F4"), self, activated=self.doc_viewer_tab.close_current_tab)
         QShortcut(QKeySequence("Ctrl+Tab"), self, activated=self.doc_viewer_tab.next_tab)
         QShortcut(QKeySequence("Ctrl+Shift+Tab"), self, activated=self.doc_viewer_tab.prev_tab)
-        
-        # View & Tool Shortcuts
+
+        # Text Selection & Copy Shortcuts
+        QShortcut(QKeySequence("Ctrl+C"), self, activated=self.on_copy_shortcut)
+        QShortcut(QKeySequence("Ctrl+A"), self, activated=self.on_select_all_shortcut)
+
+        # View, Reading Themes & Panels Shortcuts
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_fullscreen)
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
+        QShortcut(QKeySequence("F4"), self, activated=self.doc_viewer_tab.toggle_nav_drawer)
+        QShortcut(QKeySequence("Ctrl+Shift+B"), self, activated=self.doc_viewer_tab.toggle_nav_drawer)
+        QShortcut(QKeySequence("Ctrl+Shift+D"), self, activated=self.doc_viewer_tab.toggle_night_mode)
+        QShortcut(QKeySequence("Ctrl+Shift+E"), self, activated=self.doc_viewer_tab.toggle_sepia_mode)
         QShortcut(QKeySequence("Ctrl+R"), self, activated=self.doc_viewer_tab.rotate_clockwise)
         QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self.doc_viewer_tab.rotate_counter_clockwise)
-        
-        # Search Shortcuts
+
+        # Quick App Tool Switch (Alt+1 .. Alt+8)
+        for tab_i in range(8):
+            QShortcut(QKeySequence(f"Alt+{tab_i + 1}"), self, activated=lambda idx=tab_i: self.switch_tab(idx))
+
+        # Search & Help Shortcuts
         QShortcut(QKeySequence("F3"), self, activated=self.on_search_next)
         QShortcut(QKeySequence("Shift+F3"), self, activated=self.on_search_prev)
+        QShortcut(QKeySequence("F1"), self, activated=self.show_shortcuts_dialog)
         QShortcut(QKeySequence("Escape"), self, activated=self.on_escape_pressed)
 
     def show_about(self):
