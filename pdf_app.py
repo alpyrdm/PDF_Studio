@@ -1861,7 +1861,7 @@ class PdfDocumentViewerTab(QWidget):
         for i in range(len(curr.doc)):
             frame = QFrame()
             frame.setStyleSheet("background-color: #FFFFFF; border-radius: 2px;")
-            shadow = QGraphicsDropShadowEffect()
+            shadow = QGraphicsDropShadowEffect(frame)
             shadow.setBlurRadius(16)
             shadow.setColor(QColor(0, 0, 0, 140))
             shadow.setOffset(0, 3)
@@ -1889,19 +1889,36 @@ class PdfDocumentViewerTab(QWidget):
                 frame.setVisible(True)
             else:
                 frame.setVisible(i == curr.current_page_idx)
+        self.pages_layout.invalidate()
+        self.pages_layout.activate()
+        self.pages_container.updateGeometry()
+        self.pages_container.adjustSize()
+        if self.scroll_area.widget():
+            self.scroll_area.widget().updateGeometry()
+            self.scroll_area.widget().adjustSize()
 
     def set_continuous_mode(self):
         self.continuous_mode = True
         self.act_scroll_jump.setEnabled(False)
         self.apply_view_mode()
-        QTimer.singleShot(0, self.check_visibility)
+        curr = self.get_current_doc()
+        def _sync_after_layout():
+            self.pages_layout.activate()
+            self.pages_container.adjustSize()
+            if self.scroll_area.widget():
+                self.scroll_area.widget().adjustSize()
+            if curr and 0 <= curr.current_page_idx < len(self.page_widgets):
+                target_frame = self.page_widgets[curr.current_page_idx][0]
+                self.scroll_area.verticalScrollBar().setValue(target_frame.geometry().top())
+            self.check_visibility()
+        QTimer.singleShot(25, _sync_after_layout)
 
     def set_single_page_mode(self):
         self.continuous_mode = False
         self.act_scroll_jump.setEnabled(True)
         self.apply_view_mode()
         self.scroll_area.verticalScrollBar().setValue(0)
-        QTimer.singleShot(0, self.check_visibility)
+        QTimer.singleShot(20, self.check_visibility)
         
     def check_visibility(self):
         if getattr(self, '_in_check_visibility', False): return
@@ -1910,6 +1927,20 @@ class PdfDocumentViewerTab(QWidget):
         try:
             curr = self.get_current_doc()
             if not curr or not curr.doc: return
+
+            # In single-page mode, always guarantee the active page is loaded regardless of layout geometry
+            if not self.continuous_mode:
+                for i, (frame, lbl) in enumerate(self.page_widgets):
+                    if i == curr.current_page_idx:
+                        if not frame.isVisible():
+                            frame.setVisible(True)
+                        if not lbl.is_loaded:
+                            self.load_page_pixmap(i, lbl, curr)
+                    else:
+                        if lbl.is_loaded:
+                            lbl.setPixmap(QPixmap())
+                            lbl.is_loaded = False
+                return
             
             scroll_y = self.scroll_area.verticalScrollBar().value()
             viewport_rect = self.scroll_area.viewport().rect()
