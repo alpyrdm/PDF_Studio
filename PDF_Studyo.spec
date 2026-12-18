@@ -9,7 +9,7 @@ a = Analysis(
         ('logo_transparent.png', '.'),
         ('logo.png', '.')
     ],
-    hiddenimports=['pypdf', 'fitz'],
+    hiddenimports=['pypdf', 'fitz', 'PIL', 'PIL.Image', 'PyQt6.QtPrintSupport'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

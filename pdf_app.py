@@ -5,6 +5,9 @@ import re
 import json
 import datetime
 import ctypes
+import subprocess
+import tempfile
+import difflib
 import fitz  # PyMuPDF
 from PIL import Image as PilImage
 from pypdf import PdfWriter, PdfReader
@@ -4957,11 +4960,154 @@ class PdfConverterTab(QWidget):
 # --------------------------------------------------------------------------
 # TAB 5: OCR METİN TANIMA
 # --------------------------------------------------------------------------
+_WIN_OCR_PS_SCRIPT = r"""
+param([string]$ImgPath, [string]$LangTag)
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime]
+$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
+$null = [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime]
+
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+})[0]
+function Await($WinRtTask, $ResultType) {
+    $netTask = $asTaskGeneric.MakeGenericMethod($ResultType).Invoke($null, @($WinRtTask))
+    $netTask.Wait(-1) | Out-Null
+    return $netTask.Result
+}
+
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($ImgPath)) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+
+$engine = $null
+if ($LangTag -and $LangTag -ne "auto") {
+    $langObj = New-Object Windows.Globalization.Language($LangTag)
+    if ([Windows.Media.Ocr.OcrEngine]::IsLanguageSupported($langObj)) {
+        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($langObj)
+    }
+}
+if ($null -eq $engine) {
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+}
+if ($null -eq $engine) {
+    $avail = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages
+    if ($avail.Count -gt 0) {
+        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($avail[0])
+    }
+}
+if ($null -eq $engine) {
+    Write-Output '{"error":"Windows OCR motoru bulunamadi"}'
+    exit 0
+}
+
+$res = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+$wordsOut = @()
+foreach ($line in $res.Lines) {
+    foreach ($w in $line.Words) {
+        $r = $w.BoundingRect
+        $wordsOut += @{ text=$w.Text; x=$r.X; y=$r.Y; w=$r.Width; h=$r.Height }
+    }
+}
+$linesOut = @()
+foreach ($line in $res.Lines) { $linesOut += $line.Text }
+$obj = @{ text=($linesOut -join "`n"); words=$wordsOut; img_w=$bitmap.PixelWidth; img_h=$bitmap.PixelHeight }
+$obj | ConvertTo-Json -Compress -Depth 4
+"""
+
+
+class WindowsOcrThread(QThread):
+    progress = pyqtSignal(int, str)
+    finished_ocr = pyqtSignal(bool, str, list)  # success, full_text_or_err, pages_data
+
+    def __init__(self, pdf_path, lang_tag="tr"):
+        super().__init__()
+        self.pdf_path = pdf_path
+        self.lang_tag = lang_tag
+        self._cancelled = False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def run(self):
+        ps_file = None
+        img_file = None
+        try:
+            tmp_dir = tempfile.gettempdir()
+            ps_file = os.path.join(tmp_dir, f"pdf_studyo_ocr_{os.getpid()}.ps1")
+            img_file = os.path.join(tmp_dir, f"pdf_studyo_ocr_page_{os.getpid()}.png")
+            with open(ps_file, "w", encoding="utf-8") as f:
+                f.write(_WIN_OCR_PS_SCRIPT)
+
+            doc = fitz.open(self.pdf_path)
+            total = len(doc)
+            all_texts = []
+            pages_data = []
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+            for i in range(total):
+                if self._cancelled:
+                    doc.close()
+                    return
+                self.progress.emit(int((i / max(1, total)) * 100), f"Sayfa {i + 1} / {total} taranıyor (Windows OCR)...")
+                page = doc[i]
+                pix = page.get_pixmap(dpi=200, alpha=False)
+                pix.save(img_file)
+
+                proc = subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps_file, "-ImgPath", img_file, "-LangTag", self.lang_tag],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=creation_flags,
+                    timeout=60,
+                )
+                raw_out = (proc.stdout or "").strip()
+                json_start = raw_out.find("{")
+                if json_start >= 0:
+                    data = json.loads(raw_out[json_start:])
+                else:
+                    data = {"text": "", "words": [], "img_w": pix.width, "img_h": pix.height}
+
+                if "error" in data:
+                    doc.close()
+                    self.finished_ocr.emit(False, data["error"], [])
+                    return
+
+                pg_txt = data.get("text", "")
+                all_texts.append(f"--- Sayfa {i + 1} ---\n{pg_txt}")
+                pages_data.append({
+                    "page_idx": i,
+                    "words": data.get("words", []),
+                    "img_w": data.get("img_w", pix.width),
+                    "img_h": data.get("img_h", pix.height),
+                })
+
+            doc.close()
+            self.progress.emit(100, "OCR tamamlandı!")
+            self.finished_ocr.emit(True, "\n\n".join(all_texts), pages_data)
+        except Exception as e:
+            self.finished_ocr.emit(False, str(e), [])
+        finally:
+            for tmp_p in (ps_file, img_file):
+                try:
+                    if tmp_p and os.path.exists(tmp_p):
+                        os.remove(tmp_p)
+                except Exception:
+                    pass
+
+
 class OcrTab(QWidget):
     def __init__(self, status_callback):
         super().__init__()
         self.status_callback = status_callback
         self.current_pdf_path = None
+        self.last_ocr_pages = []
+        self.ocr_thread = None
         self.init_ui()
 
     def init_ui(self):
@@ -4975,10 +5121,11 @@ class OcrTab(QWidget):
         header_layout.setContentsMargins(14, 12, 14, 12)
 
         title_box = QVBoxLayout()
-        title = QLabel("OCR Metin Tanıma & Okuyucu")
+        title = QLabel("OCR Metin Tanıma & Aranabilir PDF")
         title.setStyleSheet("font-size: 16px; font-weight: bold; color: #FFFFFF;")
-        desc = QLabel("Taranmış veya resim halindeki PDF belgelerinizdeki metinleri tespiti yapın ve kopyalayın.")
+        desc = QLabel("Dijital veya taranmış/fotoğraf PDF belgelerindeki metinleri Windows'un yerleşik ücretsiz OCR motoruyla okuyun ve aranabilir PDF'e dönüştürün.")
         desc.setStyleSheet("color: #999999; font-size: 12px;")
+        desc.setWordWrap(True)
         title_box.addWidget(title)
         title_box.addWidget(desc)
         header_layout.addLayout(title_box)
@@ -4990,6 +5137,7 @@ class OcrTab(QWidget):
         ctrl_bar.setObjectName("cleanCard")
         ctrl_layout = QHBoxLayout(ctrl_bar)
         ctrl_layout.setContentsMargins(14, 10, 14, 10)
+        ctrl_layout.setSpacing(8)
 
         open_btn = QPushButton("Farklı PDF Seç")
         open_btn.setObjectName("neutralBtn")
@@ -4997,19 +5145,33 @@ class OcrTab(QWidget):
         ctrl_layout.addWidget(open_btn)
 
         self.file_label = QLabel("Açık PDF otomatik işlenir. Farklı bir PDF seçebilirsiniz.")
-        self.file_label.setStyleSheet("font-weight: bold; color: #777777; margin-left: 10px;")
-        ctrl_layout.addWidget(self.file_label)
-        ctrl_layout.addStretch()
+        self.file_label.setStyleSheet("font-weight: bold; color: #AAAAAA; margin-left: 6px;")
+        ctrl_layout.addWidget(self.file_label, stretch=1)
 
-        extract_btn = QPushButton("Metinleri Çıkar")
+        ctrl_layout.addWidget(QLabel("OCR Dili:"))
+        self.ocr_lang_combo = QComboBox()
+        self.ocr_lang_combo.addItems(["Türkçe (tr)", "İngilizce (en-US)", "Otomatik"])
+        ctrl_layout.addWidget(self.ocr_lang_combo)
+
+        extract_btn = QPushButton("Dijital Metni Çıkar")
         extract_btn.setObjectName("neutralBtn")
         extract_btn.clicked.connect(self.extract_text)
         ctrl_layout.addWidget(extract_btn)
 
+        self.scan_ocr_btn = QPushButton("Taranmış OCR Başlat")
+        self.scan_ocr_btn.setObjectName("primaryRedBtn")
+        self.scan_ocr_btn.clicked.connect(self.run_scanned_ocr)
+        ctrl_layout.addWidget(self.scan_ocr_btn)
+
         layout.addWidget(ctrl_bar)
 
+        self.ocr_progress = QProgressBar()
+        self.ocr_progress.setValue(0)
+        self.ocr_progress.setVisible(False)
+        layout.addWidget(self.ocr_progress)
+
         self.text_area = QTextEdit()
-        self.text_area.setPlaceholderText("PDF metinleri burada görüntülenecektir...")
+        self.text_area.setPlaceholderText("PDF metinleri veya taranmış OCR çıktısı burada görüntülenecektir...")
         layout.addWidget(self.text_area)
 
         bottom_bar = QHBoxLayout()
@@ -5022,6 +5184,12 @@ class OcrTab(QWidget):
         save_txt_btn.setObjectName("neutralBtn")
         save_txt_btn.clicked.connect(self.save_txt)
         bottom_bar.addWidget(save_txt_btn)
+
+        self.save_searchable_btn = QPushButton("Aranabilir PDF Olarak Kaydet")
+        self.save_searchable_btn.setObjectName("primaryRedBtn")
+        self.save_searchable_btn.setEnabled(False)
+        self.save_searchable_btn.clicked.connect(self.save_searchable_pdf)
+        bottom_bar.addWidget(self.save_searchable_btn)
 
         bottom_bar.addStretch()
         layout.addLayout(bottom_bar)
@@ -5036,6 +5204,8 @@ class OcrTab(QWidget):
     def open_pdf_by_path(self, fpath):
         if os.path.exists(fpath):
             self.current_pdf_path = fpath
+            self.last_ocr_pages = []
+            self.save_searchable_btn.setEnabled(False)
             self.file_label.setText(f"{os.path.basename(fpath)}")
 
     def extract_text(self):
@@ -5049,20 +5219,105 @@ class OcrTab(QWidget):
 
             for page_idx in range(len(doc)):
                 page = doc[page_idx]
-                text = page.get_text()
-
+                text = repair_corrupted_pdf_text(page.get_text())
                 extracted_text.append(f"--- Sayfa {page_idx + 1} ---\n" + text)
 
             doc.close()
             full_text = "\n\n".join(extracted_text)
             self.text_area.setText(full_text)
+            self.status_callback("Dijital metin çıkarıldı.")
         except Exception as e:
             QMessageBox.critical(self, "Hata", f"Metin tanıma sırasında hata oluştu:\n{str(e)}")
+
+    def run_scanned_ocr(self):
+        if not self.current_pdf_path:
+            QMessageBox.warning(self, "Uyarı", "Lütfen önce bir PDF dosyası seçin.")
+            return
+        if self.ocr_thread and self.ocr_thread.isRunning():
+            return
+
+        lang_map = {0: "tr", 1: "en-US", 2: "auto"}
+        lang_tag = lang_map.get(self.ocr_lang_combo.currentIndex(), "tr")
+        self.scan_ocr_btn.setEnabled(False)
+        self.save_searchable_btn.setEnabled(False)
+        self.ocr_progress.setValue(0)
+        self.ocr_progress.setVisible(True)
+        self.text_area.setPlainText("Windows yerleşik OCR motoru çalışıyor, lütfen bekleyin...")
+
+        self.ocr_thread = WindowsOcrThread(self.current_pdf_path, lang_tag=lang_tag)
+        self.ocr_thread.progress.connect(self._on_ocr_progress)
+        self.ocr_thread.finished_ocr.connect(self._on_ocr_finished)
+        self.ocr_thread.start()
+
+    def _on_ocr_progress(self, val, msg):
+        self.ocr_progress.setValue(val)
+        self.status_callback(msg)
+
+    def _on_ocr_finished(self, ok, result_text, pages_data):
+        self.scan_ocr_btn.setEnabled(True)
+        self.ocr_progress.setVisible(False)
+        if ok:
+            self.text_area.setPlainText(result_text)
+            self.last_ocr_pages = pages_data
+            self.save_searchable_btn.setEnabled(bool(pages_data))
+            self.status_callback("Taranmış belge OCR işlemi tamamlandı!")
+        else:
+            self.text_area.setPlainText("")
+            QMessageBox.critical(self, "OCR Hatası", f"OCR işlemi sırasında hata oluştu:\n{result_text}")
+
+    def save_searchable_pdf(self):
+        if not self.current_pdf_path or not self.last_ocr_pages:
+            return
+        base = os.path.splitext(os.path.basename(self.current_pdf_path))[0]
+        save_path, _ = QFileDialog.getSaveFileName(self, "Aranabilir PDF Kaydet", f"{base}_aranabilir.pdf", "PDF Dosyası (*.pdf)")
+        if not save_path:
+            return
+        if os.path.abspath(save_path) == os.path.abspath(self.current_pdf_path):
+            QMessageBox.warning(self, "Uyarı", "Lütfen orijinal dosyadan farklı bir dosya adı seçin.")
+            return
+        try:
+            doc = fitz.open(self.current_pdf_path)
+            font_file = resolve_windows_font_file("Arial")
+            for pdata in self.last_ocr_pages:
+                p_idx = pdata["page_idx"]
+                if p_idx >= len(doc):
+                    continue
+                page = doc[p_idx]
+                if font_file:
+                    page.insert_font(fontname="F_ocr", fontfile=font_file)
+                    fname = "F_ocr"
+                else:
+                    fname = "helv"
+                sx = page.rect.width / max(1.0, float(pdata["img_w"]))
+                sy = page.rect.height / max(1.0, float(pdata["img_h"]))
+                for w in pdata["words"]:
+                    wtxt = w.get("text", "")
+                    if not wtxt:
+                        continue
+                    x = float(w["x"]) * sx
+                    y = float(w["y"]) * sy
+                    h = max(4.0, float(w["h"]) * sy)
+                    # render_mode=3 = invisible searchable text layer aligned directly over scanned words!
+                    page.insert_text(
+                        fitz.Point(x, y + h * 0.82),
+                        wtxt,
+                        fontname=fname,
+                        fontsize=max(4.0, h * 0.85),
+                        render_mode=3,
+                        overlay=True,
+                    )
+            doc.save(save_path, garbage=4, deflate=True)
+            doc.close()
+            self.status_callback(f"Aranabilir PDF kaydedildi: {save_path}")
+            QMessageBox.information(self, "Başarılı", f"Aranabilir PDF (Ctrl+F & Ctrl+C destekli) kaydedildi:\n{save_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Hata", f"Aranabilir PDF kaydedilirken hata:\n{str(e)}")
 
     def copy_text(self):
         text = self.text_area.toPlainText()
         if text:
             QApplication.clipboard().setText(text)
+            self.status_callback("Metin panoya kopyalandı!")
 
     def save_txt(self):
         text = self.text_area.toPlainText()
@@ -5717,6 +5972,9 @@ class PdfProToolsTab(QWidget):
         self.current_pdf_path = None
         self.image_paths = []
         self.wm_color = QColor("#888888")
+        self.cmp_path_1 = None
+        self.cmp_path_2 = None
+        self.last_added_lines_by_page = {}
         self.init_ui()
 
     def init_ui(self):
@@ -5755,6 +6013,7 @@ class PdfProToolsTab(QWidget):
         self._build_watermark_tab()
         self._build_split_tab()
         self._build_img2pdf_tab()
+        self._build_compare_tab()
         layout.addWidget(self.tabs, stretch=1)
 
     def _build_watermark_tab(self):
@@ -5920,6 +6179,146 @@ class PdfProToolsTab(QWidget):
         lay.addWidget(btn_create)
 
         self.tabs.addTab(w, "Resimden PDF Oluştur")
+
+    def _build_compare_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(10)
+
+        pick_card = QFrame()
+        pick_card.setObjectName("cleanCard")
+        pl = QVBoxLayout(pick_card)
+        pl.setContentsMargins(14, 12, 14, 12)
+        pl.setSpacing(8)
+
+        r1 = QHBoxLayout()
+        self.cmp_lbl_1 = QLabel("PDF 1 (Eski Sürüm): Seçilmedi")
+        self.cmp_lbl_1.setStyleSheet("color: #E2E2E2;")
+        r1.addWidget(self.cmp_lbl_1, stretch=1)
+        b1 = QPushButton("Eski PDF Seç")
+        b1.setObjectName("neutralBtn")
+        b1.clicked.connect(lambda: self._pick_compare_pdf(1))
+        r1.addWidget(b1)
+        pl.addLayout(r1)
+
+        r2 = QHBoxLayout()
+        self.cmp_lbl_2 = QLabel("PDF 2 (Yeni Sürüm): Seçilmedi")
+        self.cmp_lbl_2.setStyleSheet("color: #E2E2E2;")
+        r2.addWidget(self.cmp_lbl_2, stretch=1)
+        b2 = QPushButton("Yeni PDF Seç")
+        b2.setObjectName("neutralBtn")
+        b2.clicked.connect(lambda: self._pick_compare_pdf(2))
+        r2.addWidget(b2)
+        pl.addLayout(r2)
+
+        act_r = QHBoxLayout()
+        btn_cmp = QPushButton("İki PDF'i Karşılaştır")
+        btn_cmp.setObjectName("primaryRedBtn")
+        btn_cmp.clicked.connect(self.run_pdf_comparison)
+        act_r.addWidget(btn_cmp)
+
+        self.btn_save_diff_pdf = QPushButton("Farkları İşaretli PDF Olarak Kaydet")
+        self.btn_save_diff_pdf.setObjectName("neutralBtn")
+        self.btn_save_diff_pdf.setEnabled(False)
+        self.btn_save_diff_pdf.clicked.connect(self.save_highlighted_diff_pdf)
+        act_r.addWidget(self.btn_save_diff_pdf)
+        act_r.addStretch()
+        pl.addLayout(act_r)
+        lay.addWidget(pick_card)
+
+        self.cmp_output = QTextEdit()
+        self.cmp_output.setReadOnly(True)
+        self.cmp_output.setPlaceholderText("İki PDF arasındaki eklenen (+) ve silinen (-) satırlar burada renkli olarak listelenecektir...")
+        lay.addWidget(self.cmp_output, stretch=1)
+
+        self.tabs.addTab(w, "İki PDF Karşılaştır")
+
+    def _pick_compare_pdf(self, slot):
+        fp, _ = QFileDialog.getOpenFileName(self, f"PDF {slot} Seçin", "", "PDF Dosyaları (*.pdf)")
+        if not fp:
+            return
+        if slot == 1:
+            self.cmp_path_1 = fp
+            self.cmp_lbl_1.setText(f"PDF 1 (Eski): {os.path.basename(fp)}")
+        else:
+            self.cmp_path_2 = fp
+            self.cmp_lbl_2.setText(f"PDF 2 (Yeni): {os.path.basename(fp)}")
+
+    def run_pdf_comparison(self):
+        if not self.cmp_path_1 or not self.cmp_path_2:
+            QMessageBox.warning(self, "Uyarı", "Lütfen karşılaştırmak için hem Eski hem de Yeni PDF dosyasını seçin.")
+            return
+        try:
+            d1 = fitz.open(self.cmp_path_1)
+            d2 = fitz.open(self.cmp_path_2)
+            max_p = max(len(d1), len(d2))
+            html_parts = []
+            changed_pages = 0
+            self.last_added_lines_by_page = {}
+
+            for i in range(max_p):
+                t1 = repair_corrupted_pdf_text(d1[i].get_text()) if i < len(d1) else ""
+                t2 = repair_corrupted_pdf_text(d2[i].get_text()) if i < len(d2) else ""
+                l1 = [ln.strip() for ln in t1.splitlines() if ln.strip()]
+                l2 = [ln.strip() for ln in t2.splitlines() if ln.strip()]
+                diff = list(difflib.unified_diff(l1, l2, lineterm="", n=0))
+                if diff:
+                    changed_pages += 1
+                    added_this_page = []
+                    html_parts.append(f"<h4 style='color:#FFFFFF; margin-top:10px;'>Sayfa {i + 1} Değişiklikleri:</h4>")
+                    for line in diff:
+                        if line.startswith("---") or line.startswith("+++") or line.startswith("@@"):
+                            continue
+                        safe = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                        if line.startswith("+"):
+                            added_this_page.append(line[1:].strip())
+                            html_parts.append(f"<div style='color:#81C784; font-family:Consolas,monospace;'>{safe}</div>")
+                        elif line.startswith("-"):
+                            html_parts.append(f"<div style='color:#E57373; font-family:Consolas,monospace;'>{safe}</div>")
+                    if added_this_page:
+                        self.last_added_lines_by_page[i] = added_this_page
+
+            d1.close()
+            d2.close()
+
+            if changed_pages == 0:
+                self.cmp_output.setHtml("<p style='color:#66BB6A; font-weight:bold;'>✓ İki PDF belgesinin metin içeriği birebir aynı (fark bulunamadı).</p>")
+                self.btn_save_diff_pdf.setEnabled(False)
+            else:
+                summary = f"<p style='color:#FFB74D; font-weight:bold;'>Toplam {changed_pages} sayfada farklılık tespit edildi:</p>"
+                self.cmp_output.setHtml(summary + "".join(html_parts))
+                self.btn_save_diff_pdf.setEnabled(bool(self.last_added_lines_by_page))
+            self.status_callback(f"PDF karşılaştırma tamamlandı ({changed_pages} sayfada fark).")
+        except Exception as e:
+            QMessageBox.critical(self, "Karşılaştırma Hatası", f"Karşılaştırma sırasında hata oluştu:\n{str(e)}")
+
+    def save_highlighted_diff_pdf(self):
+        if not self.cmp_path_2 or not self.last_added_lines_by_page:
+            return
+        base = os.path.splitext(os.path.basename(self.cmp_path_2))[0]
+        save_path, _ = QFileDialog.getSaveFileName(self, "Farkları İşaretli PDF Kaydet", f"{base}_farklar.pdf", "PDF Dosyası (*.pdf)")
+        if not save_path:
+            return
+        try:
+            doc = fitz.open(self.cmp_path_2)
+            for p_idx, lines in self.last_added_lines_by_page.items():
+                if p_idx >= len(doc):
+                    continue
+                page = doc[p_idx]
+                for ln in lines:
+                    if len(ln) < 2:
+                        continue
+                    rects = page.search_for(ln[:80])
+                    for r in rects:
+                        annot = page.add_highlight_annot(r)
+                        annot.set_colors(stroke=(0.3, 0.85, 0.45))
+                        annot.update()
+            doc.save(save_path, garbage=4, deflate=True)
+            doc.close()
+            self.status_callback(f"Farklar işaretlenip kaydedildi: {save_path}")
+            QMessageBox.information(self, "Başarılı", f"Değişen/eklenen yerler yeşil ile vurgulanarak kaydedildi:\n{save_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Hata", f"Farklılık PDF'i kaydedilirken hata:\n{str(e)}")
 
     def _pick_wm_color(self):
         c = QColorDialog.getColor(self.wm_color, self, "Filigran Rengi Seçin")
