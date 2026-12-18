@@ -771,6 +771,11 @@ class HomeDashboardWidget(QWidget):
                 "Güvenlik & Gizlilik",
                 "AES-256 şifreleme, şifre kaldırma, kalıcı sansür (karartma) ve gizli meta veri temizleme.",
                 8
+            ),
+            (
+                "Belge Araçları",
+                "Filigran & otomatik sayfa numarası ekleme, akıllı PDF bölme ve resimlerden PDF oluşturma.",
+                9
             )
         ]
 
@@ -3828,6 +3833,321 @@ class EditorCanvasView(QGraphicsView):
                 event.accept()
 
 
+
+# --------------------------------------------------------------------------
+# SIGNATURE PAD DIALOG (DRAW, SAVE TRANSPARENT PNG & REUSE)
+# --------------------------------------------------------------------------
+class SignatureCanvasWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(460, 190)
+        self.setStyleSheet("background-color: #FFFFFF; border: 1px solid #444444; border-radius: 6px;")
+        self.paths = []
+        self._current_path = None
+        self.pen_color = QColor("#111111")
+        self.pen_width = 3.0
+        self.setCursor(Qt.CursorShape.CrossCursor)
+
+    def clear(self):
+        self.paths.clear()
+        self._current_path = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._current_path = QPainterPath()
+            self._current_path.moveTo(event.position())
+            self.paths.append((self._current_path, QColor(self.pen_color), float(self.pen_width)))
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        if self._current_path is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            self._current_path.lineTo(event.position())
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._current_path = None
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillRect(self.rect(), QColor("#FFFFFF"))
+        # Subtle baseline guide
+        painter.setPen(QPen(QColor("#E0E0E0"), 1, Qt.PenStyle.DashLine))
+        y_guide = int(self.height() * 0.78)
+        painter.drawLine(24, y_guide, self.width() - 24, y_guide)
+        for path, col, width in self.paths:
+            pen = QPen(col, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.drawPath(path)
+        painter.end()
+
+    def export_cropped_pixmap(self):
+        if not self.paths:
+            return None
+        bounds = QRectF()
+        for path, _, width in self.paths:
+            br = path.boundingRect().adjusted(-width - 4, -width - 4, width + 4, width + 4)
+            bounds = br if bounds.isNull() else bounds.united(br)
+        if bounds.width() < 4 or bounds.height() < 4:
+            return None
+
+        scale = 2.0
+        w = max(8, int(round(bounds.width() * scale)))
+        h = max(8, int(round(bounds.height() * scale)))
+        img = QImage(w, h, QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(img)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.scale(scale, scale)
+        painter.translate(-bounds.left(), -bounds.top())
+        for path, col, width in self.paths:
+            pen = QPen(col, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.drawPath(path)
+        painter.end()
+        return QPixmap.fromImage(img)
+
+
+class SignaturePadDialog(QDialog):
+    SIG_DIR = os.path.join(os.path.expanduser("~"), ".pdf_studyo_signatures")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("İmza Çiz ve Kaydet")
+        self.setMinimumSize(540, 420)
+        self.selected_pixmap = None
+        os.makedirs(self.SIG_DIR, exist_ok=True)
+        self._init_ui()
+
+    def _init_ui(self):
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        lbl = QLabel("Aşağıdaki beyaz alana fare veya dokunmatik yüzeyle imzanızı çizin:")
+        lbl.setStyleSheet("color: #E2E2E2; font-weight: bold;")
+        lay.addWidget(lbl)
+
+        self.canvas = SignatureCanvasWidget()
+        lay.addWidget(self.canvas)
+
+        ctrl_row = QHBoxLayout()
+        ctrl_row.addWidget(QLabel("Mürekkep:"))
+        for name, hex_c in [("Siyah", "#111111"), ("Lacivert", "#0D2B6B"), ("Mavi", "#1565C0")]:
+            b = QPushButton(name)
+            b.setObjectName("neutralBtn")
+            b.clicked.connect(lambda _, c=hex_c: setattr(self.canvas, "pen_color", QColor(c)))
+            ctrl_row.addWidget(b)
+
+        ctrl_row.addSpacing(8)
+        ctrl_row.addWidget(QLabel("Kalınlık:"))
+        self.width_spin = QSpinBox()
+        self.width_spin.setRange(1, 8)
+        self.width_spin.setValue(3)
+        self.width_spin.valueChanged.connect(lambda v: setattr(self.canvas, "pen_width", float(v)))
+        ctrl_row.addWidget(self.width_spin)
+
+        ctrl_row.addStretch()
+        btn_clear = QPushButton("Temizle")
+        btn_clear.setObjectName("neutralBtn")
+        btn_clear.clicked.connect(self.canvas.clear)
+        ctrl_row.addWidget(btn_clear)
+
+        btn_use = QPushButton("Kaydet ve Belgeye Ekle")
+        btn_use.setObjectName("primaryRedBtn")
+        btn_use.clicked.connect(self._save_and_use_drawn)
+        ctrl_row.addWidget(btn_use)
+        lay.addLayout(ctrl_row)
+
+        saved_lbl = QLabel("Kayıtlı İmzalarım (Yerel):")
+        saved_lbl.setStyleSheet("color: #CCCCCC; font-weight: bold; margin-top: 6px;")
+        lay.addWidget(saved_lbl)
+
+        self.saved_list = QListWidget()
+        self.saved_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.saved_list.setIconSize(QSize(130, 52))
+        self.saved_list.setMaximumHeight(110)
+        self.saved_list.setSpacing(8)
+        self.saved_list.setStyleSheet("QListWidget { background-color: #161616; border: 1px solid #2C2C2C; border-radius: 4px; }")
+        self.saved_list.itemDoubleClicked.connect(self._use_saved_item)
+        lay.addWidget(self.saved_list)
+
+        bot_row = QHBoxLayout()
+        btn_use_saved = QPushButton("Seçili İmzayı Ekle")
+        btn_use_saved.setObjectName("neutralBtn")
+        btn_use_saved.clicked.connect(self._use_selected_saved)
+        bot_row.addWidget(btn_use_saved)
+
+        btn_del_saved = QPushButton("Seçiliyi Sil")
+        btn_del_saved.setObjectName("neutralBtn")
+        btn_del_saved.clicked.connect(self._delete_selected_saved)
+        bot_row.addWidget(btn_del_saved)
+
+        bot_row.addStretch()
+        btn_cancel = QPushButton("Kapat")
+        btn_cancel.setObjectName("neutralBtn")
+        btn_cancel.clicked.connect(self.reject)
+        bot_row.addWidget(btn_cancel)
+        lay.addLayout(bot_row)
+
+        self._refresh_saved_list()
+
+    def _refresh_saved_list(self):
+        self.saved_list.clear()
+        if not os.path.isdir(self.SIG_DIR):
+            return
+        files = sorted(
+            [f for f in os.listdir(self.SIG_DIR) if f.lower().endswith(".png")],
+            reverse=True,
+        )
+        for fn in files:
+            fp = os.path.join(self.SIG_DIR, fn)
+            pix = QPixmap(fp)
+            if not pix.isNull():
+                # Preview on a small white chip so dark signatures are visible
+                chip = QPixmap(130, 52)
+                chip.fill(QColor("#FFFFFF"))
+                p = QPainter(chip)
+                scaled = pix.scaled(120, 44, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                p.drawPixmap((130 - scaled.width()) // 2, (52 - scaled.height()) // 2, scaled)
+                p.end()
+                it = QListWidgetItem(QIcon(chip), fn.replace(".png", ""))
+                it.setData(Qt.ItemDataRole.UserRole, fp)
+                self.saved_list.addItem(it)
+
+    def _save_and_use_drawn(self):
+        pix = self.canvas.export_cropped_pixmap()
+        if pix is None or pix.isNull():
+            QMessageBox.warning(self, "Uyarı", "Lütfen önce beyaz alana imzanızı çizin.")
+            return
+        fname = f"imza_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        fpath = os.path.join(self.SIG_DIR, fname)
+        pix.save(fpath, "PNG")
+        self.selected_pixmap = pix
+        self.accept()
+
+    def _use_saved_item(self, item):
+        fp = item.data(Qt.ItemDataRole.UserRole)
+        if fp and os.path.exists(fp):
+            self.selected_pixmap = QPixmap(fp)
+            self.accept()
+
+    def _use_selected_saved(self):
+        it = self.saved_list.currentItem()
+        if it:
+            self._use_saved_item(it)
+
+    def _delete_selected_saved(self):
+        it = self.saved_list.currentItem()
+        if not it:
+            return
+        fp = it.data(Qt.ItemDataRole.UserRole)
+        try:
+            if fp and os.path.exists(fp):
+                os.remove(fp)
+        except Exception:
+            pass
+        self._refresh_saved_list()
+
+
+class AcroFormFillDialog(QDialog):
+    """Lists and edits interactive AcroForm fields (Text, Checkbox, ComboBox) inside a PDF."""
+    def __init__(self, doc, parent=None):
+        super().__init__(parent)
+        self.doc = doc
+        self.setWindowTitle("Etkileşimli PDF Formu Doldur (AcroForm)")
+        self.setMinimumSize(560, 460)
+        self.field_controls = []  # list of (page_idx, field_name, widget_type, qt_control)
+        self._init_ui()
+
+    def _init_ui(self):
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+
+        info = QLabel("Belgede algılanan etkileşimli form alanlarını doldurup 'Uygula ve Kaydet' butonuna tıklayın:")
+        info.setStyleSheet("color: #CCCCCC; font-size: 12px;")
+        lay.addWidget(info)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        form_lay = QVBoxLayout(inner)
+        form_lay.setSpacing(8)
+
+        for p_idx in range(len(self.doc)):
+            page = self.doc[p_idx]
+            widgets = list(page.widgets() or [])
+            for w in widgets:
+                wtype = w.field_type
+                fname = w.field_name or f"Alan_{p_idx}_{len(self.field_controls)}"
+                label_txt = w.field_label or fname
+                row_frame = QFrame()
+                row_frame.setObjectName("cleanCard")
+                r_lay = QHBoxLayout(row_frame)
+                r_lay.setContentsMargins(10, 8, 10, 8)
+                lbl = QLabel(f"S.{p_idx + 1} | {label_txt}:")
+                lbl.setMinimumWidth(180)
+                lbl.setStyleSheet("color: #E2E2E2; font-weight: bold;")
+                r_lay.addWidget(lbl)
+
+                if wtype == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+                    ctrl = QCheckBox("İşaretli")
+                    val = str(w.field_value or "").lower()
+                    ctrl.setChecked(val not in ("", "off", "false", "0", "none"))
+                    r_lay.addWidget(ctrl, stretch=1)
+                elif wtype in (fitz.PDF_WIDGET_TYPE_COMBOBOX, fitz.PDF_WIDGET_TYPE_LISTBOX):
+                    ctrl = QComboBox()
+                    ctrl.setEditable(True)
+                    choices = w.choice_values or []
+                    for ch in choices:
+                        ctrl.addItem(ch[0] if isinstance(ch, (list, tuple)) else str(ch))
+                    if w.field_value:
+                        ctrl.setCurrentText(str(w.field_value))
+                    r_lay.addWidget(ctrl, stretch=1)
+                else:
+                    ctrl = QLineEdit(str(w.field_value or ""))
+                    r_lay.addWidget(ctrl, stretch=1)
+
+                form_lay.addWidget(row_frame)
+                self.field_controls.append((p_idx, fname, wtype, ctrl))
+
+        form_lay.addStretch()
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, stretch=1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("İptal")
+        btn_cancel.setObjectName("neutralBtn")
+        btn_cancel.clicked.connect(self.reject)
+        btn_save = QPushButton("Formu Uygula ve Kaydet")
+        btn_save.setObjectName("primaryRedBtn")
+        btn_save.clicked.connect(self.accept)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_save)
+        lay.addLayout(btn_row)
+
+    def apply_values_to_doc(self, out_doc):
+        val_map = {}
+        for p_idx, fname, wtype, ctrl in self.field_controls:
+            if isinstance(ctrl, QCheckBox):
+                val = True if ctrl.isChecked() else False
+            elif isinstance(ctrl, QComboBox):
+                val = ctrl.currentText()
+            else:
+                val = ctrl.text()
+            val_map[(p_idx, fname)] = val
+
+        for p_idx in range(len(out_doc)):
+            page = out_doc[p_idx]
+            for w in (page.widgets() or []):
+                key = (p_idx, w.field_name)
+                if key in val_map:
+                    w.field_value = val_map[key]
+                    w.update()
+
+
 class PdfEditorTab(QWidget):
     def __init__(self, status_callback):
         super().__init__()
@@ -3914,11 +4234,24 @@ class PdfEditorTab(QWidget):
         self.btn_hl.clicked.connect(lambda: self.set_tool("highlight"))
         row2.addWidget(self.btn_hl)
 
-        self.btn_img = QPushButton("İmza")
+        self.btn_img = QPushButton("İmza ▾")
         self.btn_img.setObjectName("neutralBtn")
-        self.btn_img.setToolTip("İmza veya damga resmi ekleyin")
-        self.btn_img.clicked.connect(self.add_image_stamp)
+        self.btn_img.setToolTip("El imzası çizin, kayıtlı imzalarınızı kullanın veya resim/damga ekleyin")
+        sig_menu = QMenu(self)
+        act_draw_sig = QAction("✍ İmza Çiz / Kayıtlı İmzalarım", self)
+        act_draw_sig.triggered.connect(self.open_signature_pad)
+        sig_menu.addAction(act_draw_sig)
+        act_img_sig = QAction("🖼 Dosyadan İmza / Damga Resmi Ekle", self)
+        act_img_sig.triggered.connect(self.add_image_stamp)
+        sig_menu.addAction(act_img_sig)
+        self.btn_img.setMenu(sig_menu)
         row2.addWidget(self.btn_img)
+
+        self.btn_form = QPushButton("Form Doldur")
+        self.btn_form.setObjectName("neutralBtn")
+        self.btn_form.setToolTip("Belgedeki etkileşimli PDF form alanlarını (AcroForm) doldurun")
+        self.btn_form.clicked.connect(self.open_acroform_filler)
+        row2.addWidget(self.btn_form)
 
         self.btn_white = QPushButton("Beyazlat")
         self.btn_white.setObjectName("neutralBtn")
@@ -4186,6 +4519,57 @@ class PdfEditorTab(QWidget):
         self.canvas_view.scale(scale, scale)
         self.canvas_view.centerOn(sr.center().x(), 0)
         self.canvas_view.verticalScrollBar().setValue(0)
+
+    def _place_stamp_pixmap(self, pixmap):
+        if pixmap and not pixmap.isNull():
+            scaled = pixmap.scaled(220, 220, Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.SmoothTransformation)
+            item = ResizablePixmapItem(scaled)
+            view_center = self.canvas_view.mapToScene(
+                self.canvas_view.viewport().rect().center())
+            item.setPos(view_center.x() - scaled.width() / 2,
+                        view_center.y() - scaled.height() / 2)
+            self.canvas_view.add_item_to_scene(item)
+            item.setSelected(True)
+
+    def open_signature_pad(self):
+        if not self.doc:
+            QMessageBox.information(self, "Bilgi", "Lütfen önce bir PDF dosyası açın.")
+            return
+        dlg = SignaturePadDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_pixmap:
+            self._place_stamp_pixmap(dlg.selected_pixmap)
+            self.set_tool("select")
+
+    def open_acroform_filler(self):
+        if not self.doc:
+            QMessageBox.information(self, "Bilgi", "Lütfen önce bir PDF dosyası açın.")
+            return
+        total_widgets = sum(len(list(self.doc[i].widgets() or [])) for i in range(len(self.doc)))
+        if total_widgets == 0:
+            QMessageBox.information(
+                self,
+                "Form Alanı Bulunamadı",
+                "Bu PDF belgesinde etkileşimli form alanı (AcroForm) bulunmuyor.\n"
+                "Üzerine doğrudan yazı yazmak için 'Metin Ekle' veya 'Metni Değiştir' aracını kullanabilirsiniz."
+            )
+            return
+        dlg = AcroFormFillDialog(self.doc, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            base = os.path.splitext(os.path.basename(self.current_pdf_path or "Form"))[0]
+            save_path, _ = QFileDialog.getSaveFileName(self, "Doldurulmuş Formu Kaydet", f"{base}_doldurulmus.pdf", "PDF Dosyası (*.pdf)")
+            if not save_path:
+                return
+            try:
+                out_doc = fitz.open()
+                out_doc.insert_pdf(self.doc)
+                dlg.apply_values_to_doc(out_doc)
+                out_doc.save(save_path, garbage=4, deflate=True)
+                out_doc.close()
+                self.status_callback(f"Doldurulmuş PDF formu kaydedildi: {save_path}")
+                QMessageBox.information(self, "Başarılı", f"Form alanları dolduruldu ve kaydedildi:\n{save_path}")
+            except Exception as e:
+                QMessageBox.critical(self, "Hata", f"Form kaydedilirken hata oluştu:\n{str(e)}")
 
     def add_image_stamp(self):
         fpath, _ = QFileDialog.getOpenFileName(
@@ -5322,6 +5706,410 @@ class PdfSecurityTab(QWidget):
             QMessageBox.critical(self, "Hata", f"Meta veri temizleme hatası:\n{str(e)}")
 
 
+
+# --------------------------------------------------------------------------
+# TAB 9: BELGE ARAÇLARI (FİLİGRAN, SAYFA NUMARASI, PDF BÖLME, RESİMDEN PDF)
+# --------------------------------------------------------------------------
+class PdfProToolsTab(QWidget):
+    def __init__(self, status_callback):
+        super().__init__()
+        self.status_callback = status_callback
+        self.current_pdf_path = None
+        self.image_paths = []
+        self.wm_color = QColor("#888888")
+        self.init_ui()
+
+    def init_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
+
+        header = QLabel("Belge Araçları")
+        header.setStyleSheet("font-size: 20px; font-weight: bold; color: #FFFFFF;")
+        layout.addWidget(header)
+
+        sub = QLabel("Filigran ve otomatik sayfa numarası ekleme, akıllı PDF bölme ve fotoğraflardan tek tıkla PDF oluşturma.")
+        sub.setStyleSheet("color: #999999; font-size: 12px;")
+        layout.addWidget(sub)
+
+        file_bar = QFrame()
+        file_bar.setObjectName("cleanCard")
+        fb_l = QHBoxLayout(file_bar)
+        fb_l.setContentsMargins(14, 10, 14, 10)
+        self.file_lbl = QLabel("Henüz PDF seçilmedi (Filigran ve Bölme için)")
+        self.file_lbl.setStyleSheet("font-weight: bold; color: #E2E2E2;")
+        fb_l.addWidget(self.file_lbl, stretch=1)
+        btn_pick = QPushButton("PDF Dosyası Seç")
+        btn_pick.setObjectName("primaryRedBtn")
+        btn_pick.clicked.connect(self.select_pdf)
+        fb_l.addWidget(btn_pick)
+        layout.addWidget(file_bar)
+
+        self.tabs = QTabWidget()
+        self.tabs.setStyleSheet(
+            "QTabWidget::pane { background-color: #1A1A1A; border: 1px solid #2C2C2C; border-radius: 6px; padding: 10px; }"
+            "QTabBar::tab { background-color: #202020; color: #AAAAAA; padding: 8px 16px; border: none; font-size: 12px; margin-right: 2px; border-top-left-radius: 4px; border-top-right-radius: 4px; }"
+            "QTabBar::tab:selected { background-color: #2A2A2A; color: #FFFFFF; font-weight: bold; border-bottom: 2px solid #D32F2F; }"
+        )
+
+        self._build_watermark_tab()
+        self._build_split_tab()
+        self._build_img2pdf_tab()
+        layout.addWidget(self.tabs, stretch=1)
+
+    def _build_watermark_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(12)
+
+        # Watermark card
+        wm_card = QFrame()
+        wm_card.setObjectName("cleanCard")
+        wl = QVBoxLayout(wm_card)
+        wl.setContentsMargins(14, 12, 14, 12)
+        wl.setSpacing(8)
+
+        self.chk_wm = QCheckBox("Filigran (Watermark) Ekle")
+        self.chk_wm.setChecked(True)
+        self.chk_wm.setStyleSheet("font-size: 13px; font-weight: bold; color: #FFFFFF;")
+        wl.addWidget(self.chk_wm)
+
+        r1 = QHBoxLayout()
+        r1.addWidget(QLabel("Filigran Metni:"))
+        self.wm_text_edit = QLineEdit("TASLAK")
+        r1.addWidget(self.wm_text_edit, stretch=1)
+        r1.addWidget(QLabel("Boyut:"))
+        self.wm_size_spin = QSpinBox()
+        self.wm_size_spin.setRange(16, 120)
+        self.wm_size_spin.setValue(54)
+        r1.addWidget(self.wm_size_spin)
+        r1.addWidget(QLabel("Saydamlık (%):"))
+        self.wm_opacity_spin = QSpinBox()
+        self.wm_opacity_spin.setRange(10, 90)
+        self.wm_opacity_spin.setValue(25)
+        r1.addWidget(self.wm_opacity_spin)
+        btn_col = QPushButton("Renk")
+        btn_col.setObjectName("neutralBtn")
+        btn_col.clicked.connect(self._pick_wm_color)
+        r1.addWidget(btn_col)
+        wl.addLayout(r1)
+        lay.addWidget(wm_card)
+
+        # Page Numbers card
+        pn_card = QFrame()
+        pn_card.setObjectName("cleanCard")
+        pl = QVBoxLayout(pn_card)
+        pl.setContentsMargins(14, 12, 14, 12)
+        pl.setSpacing(8)
+
+        self.chk_pgnum = QCheckBox("Otomatik Sayfa Numarası Ekle")
+        self.chk_pgnum.setChecked(True)
+        self.chk_pgnum.setStyleSheet("font-size: 13px; font-weight: bold; color: #FFFFFF;")
+        pl.addWidget(self.chk_pgnum)
+
+        r2 = QHBoxLayout()
+        r2.addWidget(QLabel("Biçim:"))
+        self.pn_fmt_combo = QComboBox()
+        self.pn_fmt_combo.addItems(["Sayfa {n} / {total}", "{n} / {total}", "- {n} -", "{n}"])
+        r2.addWidget(self.pn_fmt_combo)
+        r2.addWidget(QLabel("Konum:"))
+        self.pn_pos_combo = QComboBox()
+        self.pn_pos_combo.addItems(["Alt Orta", "Alt Sağ", "Alt Sol", "Üst Sağ"])
+        r2.addWidget(self.pn_pos_combo)
+        r2.addWidget(QLabel("Punto:"))
+        self.pn_size_spin = QSpinBox()
+        self.pn_size_spin.setRange(7, 20)
+        self.pn_size_spin.setValue(10)
+        r2.addWidget(self.pn_size_spin)
+        r2.addStretch()
+        pl.addLayout(r2)
+        lay.addWidget(pn_card)
+
+        btn_apply = QPushButton("Uygula ve Kaydet")
+        btn_apply.setObjectName("primaryRedBtn")
+        btn_apply.setFixedWidth(200)
+        btn_apply.clicked.connect(self.apply_watermark_and_numbers)
+        lay.addWidget(btn_apply)
+        lay.addStretch()
+
+        self.tabs.addTab(w, "Filigran & Sayfa No")
+
+    def _build_split_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(12)
+
+        card = QFrame()
+        card.setObjectName("cleanCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 14, 16, 14)
+        cl.setSpacing(10)
+
+        self.split_mode_ranges = QRadioButton("Belirli Sayfa Aralıklarına Göre Böl (Örn: 1-3, 4-6, 7-10)")
+        self.split_mode_ranges.setChecked(True)
+        self.split_mode_ranges.setStyleSheet("color: #E2E2E2;")
+        cl.addWidget(self.split_mode_ranges)
+
+        self.split_ranges_edit = QLineEdit()
+        self.split_ranges_edit.setPlaceholderText("Örnek: 1-3, 4-8, 9-12")
+        cl.addWidget(self.split_ranges_edit)
+
+        r_every = QHBoxLayout()
+        self.split_mode_every = QRadioButton("Her N Sayfada Bir Böl:")
+        self.split_mode_every.setStyleSheet("color: #E2E2E2;")
+        r_every.addWidget(self.split_mode_every)
+        self.split_every_spin = QSpinBox()
+        self.split_every_spin.setRange(1, 500)
+        self.split_every_spin.setValue(1)
+        r_every.addWidget(self.split_every_spin)
+        r_every.addWidget(QLabel("sayfada bir ayrı PDF oluştur (1 = her sayfa ayrı PDF)"))
+        r_every.addStretch()
+        cl.addLayout(r_every)
+
+        btn_split = QPushButton("Klasör Seç ve Böl")
+        btn_split.setObjectName("primaryRedBtn")
+        btn_split.setFixedWidth(200)
+        btn_split.clicked.connect(self.split_pdf)
+        cl.addWidget(btn_split)
+
+        lay.addWidget(card)
+        lay.addStretch()
+        self.tabs.addTab(w, "Akıllı PDF Bölme")
+
+    def _build_img2pdf_tab(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setSpacing(10)
+
+        top_r = QHBoxLayout()
+        btn_add = QPushButton("Resim Ekle (JPG / PNG)")
+        btn_add.setObjectName("primaryRedBtn")
+        btn_add.clicked.connect(self.add_images)
+        top_r.addWidget(btn_add)
+
+        btn_up = QPushButton("▲ Yukarı")
+        btn_up.setObjectName("neutralBtn")
+        btn_up.clicked.connect(lambda: self._move_img(-1))
+        top_r.addWidget(btn_up)
+
+        btn_dn = QPushButton("▼ Aşağı")
+        btn_dn.setObjectName("neutralBtn")
+        btn_dn.clicked.connect(lambda: self._move_img(1))
+        top_r.addWidget(btn_dn)
+
+        btn_clr = QPushButton("Listeyi Temizle")
+        btn_clr.setObjectName("neutralBtn")
+        btn_clr.clicked.connect(self.clear_images)
+        top_r.addWidget(btn_clr)
+
+        top_r.addStretch()
+        top_r.addWidget(QLabel("Sayfa Düzeni:"))
+        self.img_fit_combo = QComboBox()
+        self.img_fit_combo.addItems(["A4'e Sığdır (Önerilen)", "Orijinal Resim Boyutu"])
+        top_r.addWidget(self.img_fit_combo)
+        lay.addLayout(top_r)
+
+        self.img_list = QListWidget()
+        self.img_list.setStyleSheet("QListWidget { background-color: #161616; color: #E2E2E2; border: 1px solid #2C2C2C; border-radius: 4px; padding: 4px; }")
+        lay.addWidget(self.img_list, stretch=1)
+
+        btn_create = QPushButton("Resimlerden PDF Oluştur")
+        btn_create.setObjectName("primaryRedBtn")
+        btn_create.setFixedWidth(220)
+        btn_create.clicked.connect(self.create_pdf_from_images)
+        lay.addWidget(btn_create)
+
+        self.tabs.addTab(w, "Resimden PDF Oluştur")
+
+    def _pick_wm_color(self):
+        c = QColorDialog.getColor(self.wm_color, self, "Filigran Rengi Seçin")
+        if c.isValid():
+            self.wm_color = c
+
+    def select_pdf(self):
+        fpath, _ = QFileDialog.getOpenFileName(self, "PDF Dosyası Seçin", "", "PDF Dosyaları (*.pdf)")
+        if fpath:
+            self.open_pdf_by_path(fpath)
+
+    def open_pdf_by_path(self, fpath):
+        if os.path.exists(fpath):
+            self.current_pdf_path = fpath
+            self.file_lbl.setText(f"{os.path.basename(fpath)}   ({os.path.dirname(fpath)})")
+
+    def apply_watermark_and_numbers(self):
+        if not self.current_pdf_path:
+            QMessageBox.warning(self, "Uyarı", "Lütfen önce bir PDF dosyası seçin.")
+            return
+        if not self.chk_wm.isChecked() and not self.chk_pgnum.isChecked():
+            QMessageBox.warning(self, "Uyarı", "Lütfen Filigran veya Sayfa Numarası seçeneklerinden en az birini işaretleyin.")
+            return
+
+        base = os.path.splitext(os.path.basename(self.current_pdf_path))[0]
+        save_path, _ = QFileDialog.getSaveFileName(self, "PDF Kaydet", f"{base}_filigranli.pdf", "PDF Dosyası (*.pdf)")
+        if not save_path:
+            return
+        if os.path.abspath(save_path) == os.path.abspath(self.current_pdf_path):
+            QMessageBox.warning(self, "Uyarı", "Lütfen orijinal dosyadan farklı bir dosya adı seçin.")
+            return
+
+        try:
+            doc = fitz.open(self.current_pdf_path)
+            total = len(doc)
+            font_file = resolve_windows_font_file("Arial", bold=True)
+            font_reg = resolve_windows_font_file("Arial", bold=False)
+            ff_bold = _get_cached_fitz_font(font_file)
+            ff_reg = _get_cached_fitz_font(font_reg)
+
+            wm_txt = self.wm_text_edit.text().strip()
+            wm_size = self.wm_size_spin.value()
+            wm_alpha = self.wm_opacity_spin.value() / 100.0
+            wm_rgb = (self.wm_color.redF(), self.wm_color.greenF(), self.wm_color.blueF())
+
+            pn_fmt = self.pn_fmt_combo.currentText()
+            pn_pos = self.pn_pos_combo.currentText()
+            pn_size = self.pn_size_spin.value()
+
+            for i in range(total):
+                page = doc[i]
+                pw, ph = page.rect.width, page.rect.height
+
+                if self.chk_wm.isChecked() and wm_txt:
+                    tw = fitz.TextWriter(page.rect)
+                    text_w = ff_bold.text_length(wm_txt, fontsize=wm_size)
+                    center_pt = fitz.Point(pw / 2.0, ph / 2.0)
+                    start_pt = fitz.Point(center_pt.x - text_w / 2.0, center_pt.y + wm_size * 0.35)
+                    tw.append(start_pt, wm_txt, font=ff_bold, fontsize=wm_size)
+                    tw.write_text(page, color=wm_rgb, opacity=wm_alpha, morph=(center_pt, fitz.Matrix(45)), overlay=True)
+
+                if self.chk_pgnum.isChecked():
+                    label = pn_fmt.replace("{n}", str(i + 1)).replace("{total}", str(total))
+                    lw = ff_reg.text_length(label, fontsize=pn_size)
+                    if pn_pos == "Alt Orta":
+                        pt = fitz.Point((pw - lw) / 2.0, ph - 18)
+                    elif pn_pos == "Alt Sağ":
+                        pt = fitz.Point(pw - lw - 24, ph - 18)
+                    elif pn_pos == "Alt Sol":
+                        pt = fitz.Point(24, ph - 18)
+                    else:  # Üst Sağ
+                        pt = fitz.Point(pw - lw - 24, 24)
+                    tw2 = fitz.TextWriter(page.rect)
+                    tw2.append(pt, label, font=ff_reg, fontsize=pn_size)
+                    tw2.write_text(page, color=(0.25, 0.25, 0.25), overlay=True)
+
+            doc.save(save_path, garbage=4, deflate=True)
+            doc.close()
+            self.status_callback(f"Filigran/Sayfa numarası eklendi: {save_path}")
+            QMessageBox.information(self, "Başarılı", f"İşlem tamamlandı ve kaydedildi:\n{save_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Hata", f"İşlem sırasında hata oluştu:\n{str(e)}")
+
+    def split_pdf(self):
+        if not self.current_pdf_path:
+            QMessageBox.warning(self, "Uyarı", "Lütfen önce bölünecek PDF dosyasını seçin.")
+            return
+        out_dir = QFileDialog.getExistingDirectory(self, "Bölünen PDF'lerin Kaydedileceği Klasörü Seçin")
+        if not out_dir:
+            return
+        try:
+            doc = fitz.open(self.current_pdf_path)
+            total = len(doc)
+            base = os.path.splitext(os.path.basename(self.current_pdf_path))[0]
+            ranges = []
+            if self.split_mode_ranges.isChecked():
+                raw = self.split_ranges_edit.text().strip()
+                if not raw:
+                    doc.close()
+                    QMessageBox.warning(self, "Uyarı", "Lütfen sayfa aralıklarını girin (örn: 1-3, 4-6).")
+                    return
+                for part in raw.split(","):
+                    part = part.strip()
+                    if "-" in part:
+                        a, b = part.split("-", 1)
+                        s_i, e_i = max(0, int(a.strip()) - 1), min(total - 1, int(b.strip()) - 1)
+                        if s_i <= e_i:
+                            ranges.append((s_i, e_i))
+                    elif part.isdigit():
+                        idx = max(0, min(total - 1, int(part) - 1))
+                        ranges.append((idx, idx))
+            else:
+                step = self.split_every_spin.value()
+                for s_i in range(0, total, step):
+                    ranges.append((s_i, min(total - 1, s_i + step - 1)))
+
+            for part_idx, (s_i, e_i) in enumerate(ranges, 1):
+                part_doc = fitz.open()
+                part_doc.insert_pdf(doc, from_page=s_i, to_page=e_i)
+                out_name = f"{base}_bolum_{part_idx}_s{s_i + 1}-{e_i + 1}.pdf"
+                part_doc.save(os.path.join(out_dir, out_name), garbage=4, deflate=True)
+                part_doc.close()
+
+            doc.close()
+            self.status_callback(f"PDF {len(ranges)} parçaya bölündü: {out_dir}")
+            QMessageBox.information(self, "Başarılı", f"PDF toplam {len(ranges)} ayrı dosyaya bölündü:\n{out_dir}")
+        except Exception as e:
+            QMessageBox.critical(self, "Hata", f"Bölme sırasında hata oluştu:\n{str(e)}")
+
+    def add_images(self):
+        fpaths, _ = QFileDialog.getOpenFileNames(
+            self, "Resimleri Seçin", "", "Resim Dosyaları (*.jpg *.jpeg *.png *.bmp *.webp)"
+        )
+        for fp in fpaths:
+            self.image_paths.append(fp)
+            self.img_list.addItem(f"{os.path.basename(fp)}   ({os.path.dirname(fp)})")
+
+    def _move_img(self, delta):
+        row = self.img_list.currentRow()
+        if row < 0:
+            return
+        new_row = row + delta
+        if 0 <= new_row < len(self.image_paths):
+            self.image_paths[row], self.image_paths[new_row] = self.image_paths[new_row], self.image_paths[row]
+            item = self.img_list.takeItem(row)
+            self.img_list.insertItem(new_row, item)
+            self.img_list.setCurrentRow(new_row)
+
+    def clear_images(self):
+        self.image_paths.clear()
+        self.img_list.clear()
+
+    def create_pdf_from_images(self):
+        if not self.image_paths:
+            QMessageBox.warning(self, "Uyarı", "Lütfen önce en az bir resim ekleyin.")
+            return
+        save_path, _ = QFileDialog.getSaveFileName(self, "PDF Kaydet", "Resimlerden_PDF.pdf", "PDF Dosyası (*.pdf)")
+        if not save_path:
+            return
+        try:
+            out_doc = fitz.open()
+            fit_a4 = self.img_fit_combo.currentIndex() == 0
+            for fp in self.image_paths:
+                pil_im = PilImage.open(fp).convert("RGB")
+                iw, ih = pil_im.size
+                buf = io.BytesIO()
+                pil_im.save(buf, format="JPEG", quality=92)
+                img_bytes = buf.getvalue()
+                if fit_a4:
+                    # Portrait or Landscape A4 depending on image orientation
+                    a4_w, a4_h = (595.28, 841.89) if ih >= iw else (841.89, 595.28)
+                    page = out_doc.new_page(width=a4_w, height=a4_h)
+                    margin = 18
+                    scale = min((a4_w - 2 * margin) / iw, (a4_h - 2 * margin) / ih)
+                    dw, dh = iw * scale, ih * scale
+                    rect = fitz.Rect((a4_w - dw) / 2, (a4_h - dh) / 2, (a4_w + dw) / 2, (a4_h + dh) / 2)
+                    page.insert_image(rect, stream=img_bytes)
+                else:
+                    pw, ph = iw * 0.75, ih * 0.75
+                    page = out_doc.new_page(width=pw, height=ph)
+                    page.insert_image(fitz.Rect(0, 0, pw, ph), stream=img_bytes)
+
+            out_doc.save(save_path, garbage=4, deflate=True)
+            out_doc.close()
+            self.status_callback(f"Resimlerden PDF oluşturuldu ({len(self.image_paths)} sayfa): {save_path}")
+            QMessageBox.information(self, "Başarılı", f"{len(self.image_paths)} resim tek PDF olarak kaydedildi:\n{save_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Hata", f"PDF oluşturulurken hata oluştu:\n{str(e)}")
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -5469,6 +6257,13 @@ class MainWindow(QMainWindow):
         self.btn_group.addButton(btn_sec, 8)
         sb_layout.addWidget(btn_sec)
 
+        btn_pro = QPushButton("Belge Araçları")
+        btn_pro.setObjectName("sidebarNavBtn")
+        btn_pro.setCheckable(True)
+        btn_pro.clicked.connect(lambda: self.switch_tab(9))
+        self.btn_group.addButton(btn_pro, 9)
+        sb_layout.addWidget(btn_pro)
+
         sb_layout.addStretch()
 
         body_layout.addWidget(self.sidebar)
@@ -5494,6 +6289,7 @@ class MainWindow(QMainWindow):
         self.converter_tab = PdfConverterTab(self.show_status)
         self.compressor_tab = PdfCompressorTab(self.show_status)
         self.security_tab = PdfSecurityTab(self.show_status)
+        self.pro_tools_tab = PdfProToolsTab(self.show_status)
 
         self.stack.addWidget(self.home_dash)         # 0
         self.stack.addWidget(self.doc_viewer_tab)    # 1
@@ -5504,6 +6300,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.converter_tab)     # 6
         self.stack.addWidget(self.compressor_tab)    # 7
         self.stack.addWidget(self.security_tab)      # 8
+        self.stack.addWidget(self.pro_tools_tab)     # 9
 
         body_layout.addWidget(self.stack, stretch=1)
         main_layout.addLayout(body_layout)
@@ -5590,6 +6387,7 @@ class MainWindow(QMainWindow):
             self.ocr_tab.open_pdf_by_path(fpath)
             self.converter_tab.open_pdf_by_path(fpath)
             self.security_tab.open_pdf_by_path(fpath)
+            self.pro_tools_tab.open_pdf_by_path(fpath)
             self.switch_tab(1)
 
     def handle_viewer_action(self, action_type, fpath):
