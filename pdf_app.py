@@ -717,7 +717,20 @@ class HomeDashboardWidget(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        layout = QVBoxLayout(self)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background-color: #181818; border: none; }")
+        content_widget = QWidget()
+        content_widget.setStyleSheet("background-color: #181818;")
+        scroll.setWidget(content_widget)
+        outer_layout.addWidget(scroll)
+
+        layout = QVBoxLayout(content_widget)
         layout.setContentsMargins(28, 24, 28, 24)
         layout.setSpacing(16)
 
@@ -766,8 +779,9 @@ class HomeDashboardWidget(QWidget):
         for name, desc, tab_idx in tools:
             card = QFrame()
             card.setObjectName("cleanCard")
+            card.setMinimumHeight(124)
             c_layout = QVBoxLayout(card)
-            c_layout.setContentsMargins(16, 16, 16, 16)
+            c_layout.setContentsMargins(16, 14, 16, 14)
 
             t_name = QLabel(name)
             t_name.setStyleSheet("font-size: 15px; font-weight: bold; color: #FFFFFF;")
@@ -778,6 +792,7 @@ class HomeDashboardWidget(QWidget):
 
             btn = QPushButton("Şimdi Kullan")
             btn.setObjectName("neutralBtn")
+            btn.setMinimumHeight(28)
             btn.clicked.connect(lambda _, idx=tab_idx: self.tool_selected.emit(idx))
 
             c_layout.addWidget(t_name)
