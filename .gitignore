@@ -1,0 +1,17 @@
+# Build & Packaging Artifacts
+build/
+dist/
+*.zip
+*.log
+__pycache__/
+*.pyc
+*.pyo
+
+# Temporary test & scratch outputs
+crop_*.png
+render_*.png
+test_*.png
+viewer_scroll_rendered.png
+scratch_ico_preview.png
+scratch_test_pdf.py
+*.tmp_save.pdf
