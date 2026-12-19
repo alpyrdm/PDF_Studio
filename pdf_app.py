@@ -313,16 +313,54 @@ QWidget {
     outline: none;
 }
 
-QCheckBox {
+QCheckBox, QRadioButton {
     background-color: transparent;
     color: #E2E2E2;
     spacing: 6px;
 }
+QCheckBox::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 3px;
+    border: 1px solid #4A4A4A;
+    background-color: #161616;
+}
+QCheckBox::indicator:hover {
+    border-color: #D32F2F;
+}
+QCheckBox::indicator:checked {
+    background-color: #D32F2F;
+    border-color: #D32F2F;
+}
+QRadioButton::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 8px;
+    border: 1px solid #4A4A4A;
+    background-color: #161616;
+}
+QRadioButton::indicator:hover {
+    border-color: #D32F2F;
+}
+QRadioButton::indicator:checked {
+    background-color: #D32F2F;
+    border: 3px solid #161616;
+    outline: 1px solid #D32F2F;
+}
 QLabel {
-    background-color: transparent !important;
-    background: transparent !important;
-    border: none !important;
-    outline: none !important;
+    background-color: transparent;
+    border: none;
+    outline: none;
+}
+QStatusBar {
+    background-color: #111111;
+    color: #9A9A9A;
+    border-top: 1px solid #242424;
+    font-size: 11px;
+}
+QPushButton::menu-indicator {
+    image: none;
+    width: 0px;
 }
 
 /* Menu Bar */
@@ -355,6 +393,14 @@ QMenu::item {
 QMenu::item:selected {
     background-color: #D32F2F;
     color: #FFFFFF;
+}
+QMenu::item:disabled {
+    color: #666666;
+}
+QMenu::separator {
+    height: 1px;
+    background: #333333;
+    margin: 4px 6px;
 }
 
 /* Top Tab Bar */
@@ -447,7 +493,7 @@ QFrame#sidebar {
     border-right: 1px solid #222222;
 }
 QLabel#sidebarHeader {
-    color: #555555;
+    color: #7A7A7A;
     font-size: 10px;
     font-weight: bold;
     text-transform: uppercase;
@@ -486,8 +532,8 @@ QTableWidget {
     outline: none;
 }
 QHeaderView::section {
-    background-color: #222222 !important;
-    color: #FFFFFF !important;
+    background-color: #222222;
+    color: #FFFFFF;
     border: 1px solid #333333;
     padding: 6px 8px;
     font-weight: bold;
@@ -508,6 +554,16 @@ QFrame#cleanCard {
     border-radius: 6px;
     outline: none;
 }
+QFrame#dashboardCard {
+    background-color: #202020;
+    border: 1px solid #2D2D2D;
+    border-radius: 8px;
+    outline: none;
+}
+QFrame#dashboardCard:hover {
+    background-color: #272727;
+    border-color: #484848;
+}
 
 /* Buttons */
 QPushButton#primaryRedBtn, QPushButton#sleekPrimaryBtn {
@@ -524,7 +580,7 @@ QPushButton#primaryRedBtn:hover, QPushButton#sleekPrimaryBtn:hover {
     background-color: #B71C1C;
 }
 
-QPushButton#sleekPrimaryBtn:disabled {
+QPushButton#primaryRedBtn:disabled, QPushButton#sleekPrimaryBtn:disabled {
     background-color: #333333;
     color: #666666;
 }
@@ -556,6 +612,17 @@ QPushButton#neutralBtn {
 QPushButton#neutralBtn:hover {
     background-color: #2A2A2A;
     color: #FFFFFF;
+}
+QPushButton#neutralBtn:checked {
+    background-color: #D32F2F;
+    border-color: #D32F2F;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+QPushButton#neutralBtn:disabled {
+    background-color: #1B1B1B;
+    color: #555555;
+    border-color: #252525;
 }
 QPushButton#toolActiveBtn {
     background-color: #D32F2F;
@@ -695,14 +762,25 @@ QScrollBar::corner {
 
 
 /* Inputs & Combo Box */
-QLineEdit, QTextEdit {
+QLineEdit, QTextEdit, QSpinBox, QDoubleSpinBox {
     background-color: #141414;
-    border: 1px solid #2A2A2A;
+    border: 1px solid #2E2E2E;
     border-radius: 4px;
     padding: 4px 8px;
     color: #F0F0F0;
     font-size: 12px;
     outline: none;
+}
+QLineEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+    border-color: #D32F2F;
+}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {
+    background-color: #242424;
+    border-left: 1px solid #333333;
+    width: 16px;
+}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {
+    background-color: #333333;
 }
 QComboBox {
     background-color: #202020;
@@ -775,37 +853,42 @@ class HomeDashboardWidget(QWidget):
         tools = [
             (
                 "PDF Birleştir",
-                "Birden fazla PDF belgesini dilediğiniz sırada sıralayın ve tek birleştirmede kaydedin.",
+                "Birden fazla PDF belgesini dilediğiniz sırada sıralayın ve tek belgede birleştirin.",
                 2
             ),
             (
                 "Sayfa Düzenle & Ayır",
-                "Sayfaları döndürün, gereksiz sayfaları silin veya seçili sayfaları dışa aktarın.",
+                "Sayfaları sürükleyerek sıralayın, döndürün veya gereksiz sayfaları silin.",
                 3
             ),
             (
                 "Doldur ve İmzala",
-                "PDF üzerine metin ekleyin, serbest çizim yapın veya kendi imzanızı yerleştirin.",
+                "Akıllı metin değiştirme, çizilebilir şeffaf imza, AcroForm doldurma ve çizim.",
                 4
             ),
             (
+                "OCR Metin Tanıma",
+                "Taranmış/resim PDF'lerden Türkçe & İngilizce metin çıkarın ve aranabilir PDF üretin.",
+                5
+            ),
+            (
                 "PDF Dönüştürücü",
-                "PDF belgelerini Word (.docx), Excel (.xlsx), Resim ve Metin dosyalarına dönüştürün.",
+                "PDF belgelerini Word (.docx), Excel (.xlsx), Resim (.png) ve Metin'e dönüştürün.",
                 6
             ),
             (
                 "PDF Sıkıştırıcı",
-                "PDF dosyalarınızı kaliteyi bozmadan veya yüksek oranda sıkıştırarak küçültün.",
+                "PDF dosyalarınızı kayıpsız optimize edin veya yüksek oranda küçültün.",
                 7
             ),
             (
                 "Güvenlik & Gizlilik",
-                "AES-256 şifreleme, şifre kaldırma, kalıcı sansür (karartma) ve gizli meta veri temizleme.",
+                "AES-256 şifreleme, şifre kaldırma, kalıcı sansür (TC/IBAN/Tel) ve meta veri temizleme.",
                 8
             ),
             (
                 "Belge Araçları",
-                "Filigran & otomatik sayfa numarası ekleme, akıllı PDF bölme ve resimlerden PDF oluşturma.",
+                "Filigran & sayfa numarası, PDF bölme, resimlerden PDF, iki PDF karşılaştırma ve görsel ayıklama.",
                 9
             )
         ]
@@ -814,7 +897,7 @@ class HomeDashboardWidget(QWidget):
         row = 0
         for name, desc, tab_idx in tools:
             card = QFrame()
-            card.setObjectName("cleanCard")
+            card.setObjectName("dashboardCard")
             card.setMinimumHeight(124)
             c_layout = QVBoxLayout(card)
             c_layout.setContentsMargins(16, 14, 16, 14)
@@ -1036,7 +1119,7 @@ class SelectablePdfPageLabel(QLabel):
         self._pan_start_global = None
         self._pan_start_scroll = (0, 0)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setCursor(Qt.CursorShape.IBeamCursor)
+        self.setCursor(Qt.CursorShape.OpenHandCursor if getattr(self.viewer, "pan_mode", False) else Qt.CursorShape.IBeamCursor)
         self.setMouseTracking(True)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
@@ -1130,7 +1213,9 @@ class SelectablePdfPageLabel(QLabel):
                     self.viewer.status_callback(f"Bağlantı açıldı: {uri}")
         elif link["kind"] == "goto":
             target = link["page"]
-            self.viewer.go_to_page(target, announce=True)
+            self.viewer.go_to_page(target, announce=False)
+            if hasattr(self.viewer, "status_callback"):
+                self.viewer.status_callback(f"Sayfa {target + 1}'e gidildi.")
 
     def _widget_to_pdf(self, pt):
         page = self._get_page()
@@ -1380,7 +1465,7 @@ class SelectablePdfPageLabel(QLabel):
             painter.setBrush(QColor(0, 120, 215, 85))
             for r in self.selected_rects_pdf:
                 painter.drawRect(QRectF(r.left() * sx, r.top() * sy, r.width() * sx, r.height() * sy))
-            painter.end()
+        painter.end()
 
 class PdfDocumentViewerTab(QWidget):
     action_triggered = pyqtSignal(str, str)
@@ -1408,26 +1493,34 @@ class PdfDocumentViewerTab(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Unified Single Modern Toolbar & Drag-and-Drop Document Tab Bar
-        toolbar = QFrame()
-        toolbar.setObjectName("compactToolbar")
-        tb_layout = QHBoxLayout(toolbar)
-        tb_layout.setContentsMargins(6, 4, 6, 4)
-        tb_layout.setSpacing(6)
+        # 2-Row Modern Header (Row 1: Tabs, Row 2: Controls — never overflows at 1100px or half-screen)
+        header_wrap = QFrame()
+        header_wrap.setObjectName("compactToolbar")
+        header_vbox = QVBoxLayout(header_wrap)
+        header_vbox.setContentsMargins(0, 0, 0, 0)
+        header_vbox.setSpacing(0)
+
+        # Row 1: Sidebar Toggle + Open + Full-Width Document Tabs
+        tab_row_frame = QFrame()
+        tab_row_frame.setStyleSheet("background-color: #141414; border-bottom: 1px solid #242424;")
+        tab_row = QHBoxLayout(tab_row_frame)
+        tab_row.setContentsMargins(8, 5, 8, 5)
+        tab_row.setSpacing(6)
 
         toggle_sidebar_btn = QPushButton()
         toggle_sidebar_btn.setObjectName("framelessIconBtn")
         toggle_sidebar_btn.setIcon(create_sidebar_toggle_icon())
         toggle_sidebar_btn.setIconSize(QSize(18, 18))
         toggle_sidebar_btn.setFixedSize(26, 26)
-        toggle_sidebar_btn.setToolTip("Kenar Çubuğunu Gizle / Göster")
+        toggle_sidebar_btn.setToolTip("Kenar Çubuğunu Gizle / Göster (Ctrl+B)")
         toggle_sidebar_btn.clicked.connect(self.toggle_sidebar_signal.emit)
-        tb_layout.addWidget(toggle_sidebar_btn)
+        tab_row.addWidget(toggle_sidebar_btn)
 
         open_btn = QPushButton("Aç")
         open_btn.setObjectName("sleekOpenBtn")
+        open_btn.setToolTip("PDF Dosyası Aç (Ctrl+O)")
         open_btn.clicked.connect(self.open_pdf)
-        tb_layout.addWidget(open_btn)
+        tab_row.addWidget(open_btn)
 
         # Reorderable Movable Multi-Document Tab Bar
         self.doc_tab_bar = QTabBar()
@@ -1440,40 +1533,58 @@ class PdfDocumentViewerTab(QWidget):
         self.doc_tab_bar.currentChanged.connect(self.switch_doc_tab)
         self.doc_tab_bar.tabMoved.connect(self.reorder_doc_tabs)
         self.doc_tab_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        tb_layout.addSpacing(4)
-        tb_layout.addWidget(self.doc_tab_bar, stretch=1)
+        tab_row.addSpacing(4)
+        tab_row.addWidget(self.doc_tab_bar, stretch=1)
+        header_vbox.addWidget(tab_row_frame)
+
+        # Row 2: Panel, Page Navigation, Zoom, Hand Tool, View Menu, Print & Save As
+        ctrl_row_frame = QFrame()
+        ctrl_row_frame.setStyleSheet("background-color: #1A1A1A; border-bottom: 1px solid #262626;")
+        tb_layout = QHBoxLayout(ctrl_row_frame)
+        tb_layout.setContentsMargins(8, 4, 8, 4)
+        tb_layout.setSpacing(6)
+
+        self.nav_panel_btn = QPushButton("☰ Panel")
+        self.nav_panel_btn.setObjectName("neutralBtn")
+        self.nav_panel_btn.setCheckable(True)
+        self.nav_panel_btn.setToolTip("İçindekiler ve Sayfa Önizleme Panelini Aç / Kapat (F4)")
+        self.nav_panel_btn.clicked.connect(self.toggle_nav_drawer)
+        tb_layout.addWidget(self.nav_panel_btn)
 
         tb_layout.addStretch()
 
         # Navigation & Zoom Controls
         prev_btn = QPushButton("◀")
         prev_btn.setObjectName("neutralBtn")
-        prev_btn.setFixedWidth(24)
+        prev_btn.setFixedWidth(26)
+        prev_btn.setToolTip("Önceki Sayfa")
         prev_btn.clicked.connect(self.prev_page)
         tb_layout.addWidget(prev_btn)
 
         self.page_lbl = QLabel("0 / 0")
-        self.page_lbl.setStyleSheet("font-weight: bold; color: #E2E2E2; font-size: 11px;")
+        self.page_lbl.setStyleSheet("font-weight: bold; color: #E2E2E2; font-size: 11px; min-width: 44px;")
+        self.page_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         tb_layout.addWidget(self.page_lbl)
 
         next_btn = QPushButton("▶")
         next_btn.setObjectName("neutralBtn")
-        next_btn.setFixedWidth(24)
+        next_btn.setFixedWidth(26)
+        next_btn.setToolTip("Sonraki Sayfa")
         next_btn.clicked.connect(self.next_page)
         tb_layout.addWidget(next_btn)
 
-        tb_layout.addSpacing(6)
+        tb_layout.addSpacing(8)
 
         zoom_out_btn = QPushButton("-")
         zoom_out_btn.setObjectName("neutralBtn")
-        zoom_out_btn.setFixedWidth(24)
+        zoom_out_btn.setFixedWidth(26)
         zoom_out_btn.setToolTip("Uzaklaştır (Ctrl + -)")
         zoom_out_btn.clicked.connect(self.zoom_out)
         tb_layout.addWidget(zoom_out_btn)
 
         self.zoom_combo = QComboBox()
         self.zoom_combo.setEditable(True)
-        self.zoom_combo.setFixedWidth(130)
+        self.zoom_combo.setFixedWidth(158)
         self.zoom_combo.addItems([
             "↔ Genişliğe Sığdır",
             "↕ Sayfayı Sığdır",
@@ -1591,12 +1702,7 @@ class PdfDocumentViewerTab(QWidget):
         view_btn.setMenu(view_menu)
         tb_layout.addWidget(view_btn)
 
-        self.nav_panel_btn = QPushButton("☰ Panel")
-        self.nav_panel_btn.setObjectName("neutralBtn")
-        self.nav_panel_btn.setCheckable(True)
-        self.nav_panel_btn.setToolTip("İçindekiler ve Sayfa Önizleme Panelini Aç / Kapat (F4)")
-        self.nav_panel_btn.clicked.connect(self.toggle_nav_drawer)
-        tb_layout.addWidget(self.nav_panel_btn)
+        tb_layout.addStretch()
 
         print_btn = QPushButton("Yazdır")
         print_btn.setObjectName("neutralBtn")
@@ -1606,10 +1712,12 @@ class PdfDocumentViewerTab(QWidget):
 
         save_btn = QPushButton("Farklı Kaydet")
         save_btn.setObjectName("neutralBtn")
+        save_btn.setToolTip("Farklı Kaydet (Ctrl+S)")
         save_btn.clicked.connect(self.save_as)
         tb_layout.addWidget(save_btn)
 
-        layout.addWidget(toolbar)
+        header_vbox.addWidget(ctrl_row_frame)
+        layout.addWidget(header_wrap)
 
         self.scroll_area = PdfViewerScrollArea(self)
         self.scroll_area.zoom_step_signal.connect(self.adjust_zoom)
@@ -1843,7 +1951,9 @@ class PdfDocumentViewerTab(QWidget):
                     self.zoom_combo.setEditText("%100")
             else:
                 new_idx = min(index, len(self.documents) - 1)
+                self.doc_tab_bar.blockSignals(True)
                 self.doc_tab_bar.setCurrentIndex(new_idx)
+                self.doc_tab_bar.blockSignals(False)
                 self.active_doc_idx = new_idx
                 self.init_page_widgets()
 
@@ -2148,8 +2258,11 @@ class PdfDocumentViewerTab(QWidget):
 
     def init_page_widgets(self):
         self.clear_pages()
+        self.search_results = []
+        self.current_search_idx = -1
         curr = self.get_current_doc()
         if not curr or not curr.doc:
+            self.search_updated.emit(0, 0)
             self.pages_container.hide()
             self.empty_state_card.show()
             return
@@ -2294,22 +2407,6 @@ class PdfDocumentViewerTab(QWidget):
         phys_h = max(16, int(round(logical_h * dpr)))
 
         img = render_crisp_pdf_qimage(page, phys_w, phys_h, reading_theme=self.reading_theme)
-
-        if self.search_term and hasattr(self, 'search_results') and self.search_results:
-            sx = phys_w / max(1.0, page.rect.width)
-            sy = phys_h / max(1.0, page.rect.height)
-            hl_matrix = fitz.Matrix(sx, sy)
-            painter = QPainter(img)
-            painter.setPen(Qt.PenStyle.NoPen)
-            for i, (p_idx, rect) in enumerate(self.search_results):
-                if p_idx == page_idx:
-                    if i == self.current_search_idx:
-                        painter.setBrush(QColor(255, 165, 0, 160))
-                    else:
-                        painter.setBrush(QColor(0, 120, 215, 100))
-                    r = rect * hl_matrix
-                    painter.drawRect(QRectF(r.x0, r.y0, r.width, r.height))
-            painter.end()
 
         pixmap = QPixmap.fromImage(img)
         pixmap.setDevicePixelRatio(dpr)
@@ -2600,9 +2697,16 @@ class PdfDocumentViewerTab(QWidget):
         save_path, _ = QFileDialog.getSaveFileName(
             self, "Farklı Kaydet", curr.filename, "PDF Dosyası (*.pdf)"
         )
-        if save_path:
+        if not save_path:
+            return
+        if os.path.abspath(save_path) == os.path.abspath(curr.fpath):
+            QMessageBox.warning(self, "Uyarı", "Açık dosyanın üzerine doğrudan yazılamaz. Lütfen farklı bir dosya adı seçin.")
+            return
+        try:
             curr.doc.save(save_path)
             QMessageBox.information(self, "Başarılı", f"Dosya kaydedildi:\n{save_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Kaydetme Hatası", f"Dosya kaydedilemedi:\n{str(e)}")
 
 
 # --------------------------------------------------------------------------
@@ -2650,6 +2754,8 @@ class PdfMergerTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
 
         content_layout.addWidget(self.table, stretch=3)
 
@@ -2833,11 +2939,15 @@ class PageManagerTab(QWidget):
         top_layout.addWidget(delete_btn)
 
         save_btn = QPushButton("Yeni PDF Olarak Kaydet")
-        save_btn.setObjectName("neutralBtn")
+        save_btn.setObjectName("primaryRedBtn")
         save_btn.clicked.connect(self.save_modified_pdf)
         top_layout.addWidget(save_btn)
 
         layout.addWidget(top_card)
+
+        hint_lbl = QLabel("İpucu: Sayfaları fareyle sürükleyip bırakarak sıralayabilir, Ctrl/Shift ile birden fazla sayfa seçebilirsiniz.")
+        hint_lbl.setStyleSheet("color: #888888; font-size: 11px; padding-left: 4px;")
+        layout.addWidget(hint_lbl)
 
         self.page_list = QListWidget()
         self.page_list.setViewMode(QListWidget.ViewMode.ListMode)
@@ -2850,14 +2960,14 @@ class PageManagerTab(QWidget):
         self.page_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.page_list.setStyleSheet("""
             QListWidget {
-                background-color: #2D2D2D;
-                border: 1px solid #444444;
+                background-color: #161616;
+                border: 1px solid #2C2C2C;
                 border-radius: 8px;
                 padding: 10px;
             }
             QListWidget::item {
-                background-color: #383838;
-                border: 1px solid #555555;
+                background-color: #222222;
+                border: 1px solid #333333;
                 border-radius: 4px;
                 padding: 6px;
             }
@@ -2904,6 +3014,12 @@ class PageManagerTab(QWidget):
         
         try:
             self.thumbnail_doc = fitz.open(self.current_pdf_path)
+            if self.thumbnail_doc.needs_pass:
+                self.thumbnail_doc.close()
+                self.thumbnail_doc = None
+                self.file_label.setText(f"{os.path.basename(self.current_pdf_path)} (Şifreli)")
+                self.status_callback("Sayfa Yönetimi: Şifreli PDF için önce Güvenlik sekmesinden şifreyi kaldırın.")
+                return
             self.thumbnail_idx = 0
             self.total_pages = len(self.thumbnail_doc)
             self.status_callback("Sayfalar yükleniyor...")
@@ -2911,36 +3027,53 @@ class PageManagerTab(QWidget):
             # Start asynchronous chunked loading
             QTimer.singleShot(10, lambda: self._load_next_thumbnail(self._load_task_id))
         except Exception as e:
+            if hasattr(self, 'thumbnail_doc') and self.thumbnail_doc:
+                try:
+                    self.thumbnail_doc.close()
+                except Exception:
+                    pass
+                self.thumbnail_doc = None
             QMessageBox.critical(self, "Hata", f"PDF yüklenirken hata oluştu:\n{str(e)}")
 
     def _load_next_thumbnail(self, task_id):
         if task_id != getattr(self, '_load_task_id', 0):
             return # Cancelled
             
-        if not hasattr(self, 'thumbnail_doc') or self.thumbnail_idx >= self.total_pages:
-            if hasattr(self, 'thumbnail_doc'):
-                self.thumbnail_doc.close()
+        if not hasattr(self, 'thumbnail_doc') or self.thumbnail_doc is None or self.thumbnail_idx >= self.total_pages:
+            if hasattr(self, 'thumbnail_doc') and self.thumbnail_doc is not None:
+                try:
+                    self.thumbnail_doc.close()
+                except Exception:
+                    pass
                 del self.thumbnail_doc
             self.status_callback(f"{self.page_list.count()} sayfa yüklendi.")
             return
 
-        # Process a small chunk to keep UI responsive
-        for _ in range(3):
-            if self.thumbnail_idx >= self.total_pages:
-                break
-                
-            page = self.thumbnail_doc[self.thumbnail_idx]
-            pix = page.get_pixmap(dpi=60) # Reduced DPI for faster thumbnail generation
-            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format.Format_RGB888).copy()
-            pixmap = QPixmap.fromImage(img)
+        try:
+            # Process a small chunk to keep UI responsive
+            for _ in range(3):
+                if self.thumbnail_idx >= self.total_pages:
+                    break
+                    
+                page = self.thumbnail_doc[self.thumbnail_idx]
+                pix = page.get_pixmap(dpi=60) # Reduced DPI for faster thumbnail generation
+                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format.Format_RGB888).copy()
+                pixmap = QPixmap.fromImage(img)
 
-            item = QListWidgetItem(QIcon(pixmap), f"Sayfa {self.thumbnail_idx + 1}")
-            item.setData(Qt.ItemDataRole.UserRole, {'orig_idx': self.thumbnail_idx, 'rotation': int(page.rotation)})
-            self.page_list.addItem(item)
-            
-            self.thumbnail_idx += 1
-            
-        QTimer.singleShot(10, lambda: self._load_next_thumbnail(task_id))
+                item = QListWidgetItem(QIcon(pixmap), f"Sayfa {self.thumbnail_idx + 1}")
+                item.setData(Qt.ItemDataRole.UserRole, {'orig_idx': self.thumbnail_idx, 'rotation': int(page.rotation)})
+                self.page_list.addItem(item)
+                
+                self.thumbnail_idx += 1
+                
+            QTimer.singleShot(10, lambda: self._load_next_thumbnail(task_id))
+        except Exception:
+            if hasattr(self, 'thumbnail_doc') and self.thumbnail_doc is not None:
+                try:
+                    self.thumbnail_doc.close()
+                except Exception:
+                    pass
+                self.thumbnail_doc = None
 
     def rotate_selected(self, angle):
         items = self.page_list.selectedItems()
@@ -3330,6 +3463,7 @@ class SmartTextEditDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setMinimumWidth(420)
+        apply_dark_title_bar(self)
         self.text_color = QColor(text_color) if text_color else QColor(20, 20, 20)
         self.bg_color = QColor(bg_color) if bg_color else QColor(255, 255, 255)
         self.show_cover_option = show_cover_option
@@ -3758,27 +3892,41 @@ class EditorCanvasView(QGraphicsView):
 
     def add_item_to_scene(self, item):
         self.scene().addItem(item)
-        self.undo_stack.append(item)
+        self.undo_stack.append(("add", [item]))
         self.redo_stack.clear()
         self.item_added_signal.emit()
 
+    def _normalize_entry(self, entry):
+        if isinstance(entry, tuple) and len(entry) == 2 and entry[0] in ("add", "delete"):
+            return entry[0], entry[1]
+        items = entry if isinstance(entry, (list, tuple)) else [entry]
+        return "add", list(items)
+
     def undo(self):
         if self.undo_stack:
-            entry = self.undo_stack.pop()
-            items = entry if isinstance(entry, (list, tuple)) else [entry]
-            for item in items:
-                if item and item.scene() is self.scene():
-                    self.scene().removeItem(item)
-            self.redo_stack.append(entry)
+            action, items = self._normalize_entry(self.undo_stack.pop())
+            if action == "add":
+                for item in items:
+                    if item and item.scene() is self.scene():
+                        self.scene().removeItem(item)
+            else:
+                for item in items:
+                    if item and item.scene() is not self.scene():
+                        self.scene().addItem(item)
+            self.redo_stack.append((action, items))
 
     def redo(self):
         if self.redo_stack:
-            entry = self.redo_stack.pop()
-            items = entry if isinstance(entry, (list, tuple)) else [entry]
-            for item in items:
-                if item and item.scene() is not self.scene():
-                    self.scene().addItem(item)
-            self.undo_stack.append(entry)
+            action, items = self._normalize_entry(self.redo_stack.pop())
+            if action == "add":
+                for item in items:
+                    if item and item.scene() is not self.scene():
+                        self.scene().addItem(item)
+            else:
+                for item in items:
+                    if item and item.scene() is self.scene():
+                        self.scene().removeItem(item)
+            self.undo_stack.append((action, items))
             self.item_added_signal.emit()
 
     def _find_span_at(self, pos):
@@ -3843,7 +3991,7 @@ class EditorCanvasView(QGraphicsView):
                 created.append(txt_item)
 
             if created:
-                self.undo_stack.append(created)
+                self.undo_stack.append(("add", created))
                 self.redo_stack.clear()
                 self.item_added_signal.emit()
 
@@ -3851,9 +3999,18 @@ class EditorCanvasView(QGraphicsView):
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.mode == "select":
             selected = list(self.scene().selectedItems())
             if selected:
+                removed = []
                 for item in selected:
                     if item.scene() is self.scene():
                         self.scene().removeItem(item)
+                        removed.append(item)
+                    linked = getattr(item, "linked_cover", None)
+                    if linked and linked.scene() is self.scene() and linked not in removed:
+                        self.scene().removeItem(linked)
+                        removed.append(linked)
+                if removed:
+                    self.undo_stack.append(("delete", removed))
+                    self.redo_stack.clear()
                 self.item_added_signal.emit()
                 event.accept()
                 return
@@ -4230,6 +4387,7 @@ class SignaturePadDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("İmza Çiz ve Kaydet")
         self.setMinimumSize(540, 420)
+        apply_dark_title_bar(self)
         self.selected_pixmap = None
         os.makedirs(self.SIG_DIR, exist_ok=True)
         self._init_ui()
@@ -4371,6 +4529,7 @@ class AcroFormFillDialog(QDialog):
         self.doc = doc
         self.setWindowTitle("Etkileşimli PDF Formu Doldur (AcroForm)")
         self.setMinimumSize(560, 460)
+        apply_dark_title_bar(self)
         self.field_controls = []  # list of (page_idx, field_name, widget_type, qt_control)
         self._init_ui()
 
@@ -4492,6 +4651,16 @@ class PdfEditorTab(QWidget):
         open_btn.clicked.connect(self.open_pdf)
         row1.addWidget(open_btn)
 
+        self.btn_undo = QPushButton("↶ Geri Al")
+        self.btn_undo.setObjectName("neutralBtn")
+        self.btn_undo.setToolTip("Son işlemi geri al (Ctrl+Z)")
+        row1.addWidget(self.btn_undo)
+
+        self.btn_redo = QPushButton("↷ İleri Al")
+        self.btn_redo.setObjectName("neutralBtn")
+        self.btn_redo.setToolTip("Geri alınan işlemi yinele (Ctrl+Y)")
+        row1.addWidget(self.btn_redo)
+
         row1.addStretch()
 
         prev_btn = QPushButton("◀ Önceki")
@@ -4572,10 +4741,12 @@ class PdfEditorTab(QWidget):
         self.btn_white.clicked.connect(lambda: self.set_tool("whiteout"))
         row2.addWidget(self.btn_white)
 
-        color_btn = QPushButton("Renk")
-        color_btn.setObjectName("neutralBtn")
-        color_btn.clicked.connect(self.choose_color)
-        row2.addWidget(color_btn)
+        self.color_btn = QPushButton("Renk")
+        self.color_btn.setObjectName("neutralBtn")
+        self.color_btn.setStyleSheet("border-left: 4px solid #D32F2F; padding-left: 8px;")
+        self.color_btn.setToolTip("Kalem ve metin rengini seç")
+        self.color_btn.clicked.connect(self.choose_color)
+        row2.addWidget(self.color_btn)
 
         row2.addStretch()
         tb_vbox.addLayout(row2)
@@ -4593,6 +4764,10 @@ class PdfEditorTab(QWidget):
         self.canvas_view.page_next_signal.connect(self.next_page)
         self.canvas_view.page_prev_signal.connect(lambda: self.prev_page(to_bottom=True))
         layout.addWidget(self.canvas_view)
+
+        self.btn_undo.clicked.connect(self.canvas_view.undo)
+        self.btn_redo.clicked.connect(self.canvas_view.redo)
+        self.set_tool("select")
 
         undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), self)
         undo_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -4672,6 +4847,8 @@ class PdfEditorTab(QWidget):
         if color.isValid():
             self.canvas_view.pen_color = color
             self.canvas_view.text_color = color
+            if hasattr(self, "color_btn"):
+                self.color_btn.setStyleSheet(f"border-left: 4px solid {color.name()}; padding-left: 8px;")
 
     def open_pdf(self):
         if not self.prompt_save_if_modified():
@@ -4711,6 +4888,13 @@ class PdfEditorTab(QWidget):
         if self.doc.needs_pass:
             self.doc.close()
             self.doc = None
+            self.current_pdf_path = None
+            self.is_modified = False
+            self.scene.clear()
+            self.canvas_view.undo_stack.clear()
+            self.canvas_view.redo_stack.clear()
+            if hasattr(self, "page_lbl"):
+                self.page_lbl.setText("0 / 0")
             return
         self.current_page_idx = 0
         self.is_modified = False
@@ -5481,34 +5665,47 @@ class OcrTab(QWidget):
 
         ctrl_bar = QFrame()
         ctrl_bar.setObjectName("cleanCard")
-        ctrl_layout = QHBoxLayout(ctrl_bar)
-        ctrl_layout.setContentsMargins(14, 10, 14, 10)
-        ctrl_layout.setSpacing(8)
+        ctrl_vbox = QVBoxLayout(ctrl_bar)
+        ctrl_vbox.setContentsMargins(14, 10, 14, 10)
+        ctrl_vbox.setSpacing(8)
 
+        ctrl_r1 = QHBoxLayout()
+        ctrl_r1.setSpacing(8)
         open_btn = QPushButton("Farklı PDF Seç")
         open_btn.setObjectName("neutralBtn")
         open_btn.clicked.connect(self.open_pdf)
-        ctrl_layout.addWidget(open_btn)
+        ctrl_r1.addWidget(open_btn)
 
         self.file_label = QLabel("Açık PDF otomatik işlenir. Farklı bir PDF seçebilirsiniz.")
         self.file_label.setStyleSheet("font-weight: bold; color: #AAAAAA; margin-left: 6px;")
-        ctrl_layout.addWidget(self.file_label, stretch=1)
+        ctrl_r1.addWidget(self.file_label, stretch=1)
+        ctrl_vbox.addLayout(ctrl_r1)
 
-        ctrl_layout.addWidget(QLabel("OCR Dili:"))
+        ctrl_r2 = QHBoxLayout()
+        ctrl_r2.setSpacing(8)
+        ctrl_r2.addWidget(QLabel("OCR Dili:"))
         self.ocr_lang_combo = QComboBox()
         self.ocr_lang_combo.addItems(["Türkçe (tr)", "İngilizce (en-US)", "Otomatik"])
-        ctrl_layout.addWidget(self.ocr_lang_combo)
+        ctrl_r2.addWidget(self.ocr_lang_combo)
+        ctrl_r2.addStretch()
 
         extract_btn = QPushButton("Dijital Metni Çıkar")
         extract_btn.setObjectName("neutralBtn")
         extract_btn.clicked.connect(self.extract_text)
-        ctrl_layout.addWidget(extract_btn)
+        ctrl_r2.addWidget(extract_btn)
 
         self.scan_ocr_btn = QPushButton("Taranmış OCR Başlat")
         self.scan_ocr_btn.setObjectName("primaryRedBtn")
         self.scan_ocr_btn.clicked.connect(self.run_scanned_ocr)
-        ctrl_layout.addWidget(self.scan_ocr_btn)
+        ctrl_r2.addWidget(self.scan_ocr_btn)
 
+        self.cancel_ocr_btn = QPushButton("İptal")
+        self.cancel_ocr_btn.setObjectName("neutralBtn")
+        self.cancel_ocr_btn.setVisible(False)
+        self.cancel_ocr_btn.clicked.connect(self.cancel_ocr)
+        ctrl_r2.addWidget(self.cancel_ocr_btn)
+
+        ctrl_vbox.addLayout(ctrl_r2)
         layout.addWidget(ctrl_bar)
 
         self.ocr_progress = QProgressBar()
@@ -5589,6 +5786,7 @@ class OcrTab(QWidget):
         lang_tag = lang_map.get(self.ocr_lang_combo.currentIndex(), "tr")
         self.scan_ocr_btn.setEnabled(False)
         self.save_searchable_btn.setEnabled(False)
+        self.cancel_ocr_btn.setVisible(True)
         self.ocr_progress.setValue(0)
         self.ocr_progress.setVisible(True)
         self.text_area.setPlainText("Windows yerleşik OCR motoru çalışıyor, lütfen bekleyin...")
@@ -5602,8 +5800,16 @@ class OcrTab(QWidget):
         self.ocr_progress.setValue(val)
         self.status_callback(msg)
 
+    def cancel_ocr(self):
+        if self.ocr_thread and self.ocr_thread.isRunning():
+            self.ocr_thread.cancel()
+            self.cancel_ocr_btn.setEnabled(False)
+            self.status_callback("OCR iptal ediliyor...")
+
     def _on_ocr_finished(self, ok, result_text, pages_data):
         self.scan_ocr_btn.setEnabled(True)
+        self.cancel_ocr_btn.setVisible(False)
+        self.cancel_ocr_btn.setEnabled(True)
         self.ocr_progress.setVisible(False)
         if ok:
             self.text_area.setPlainText(result_text)
@@ -5699,13 +5905,19 @@ class PdfCompressorThread(QThread):
         self.is_cancelled = True
         
     def run(self):
+        doc = None
+        new_doc = None
         try:
             doc = fitz.open(self.input_path)
+            if doc.needs_pass:
+                self.finished_compress.emit(False, "Bu PDF şifreli. Önce Güvenlik sekmesinden şifresini kaldırın.", "")
+                return
             total_pages = len(doc)
             
             if self.compression_level == 0: # Kayıpsız
                 self.progress.emit(50)
                 if self.is_cancelled:
+                    self.finished_compress.emit(False, "İşlem iptal edildi.", "")
                     return
                 doc.save(self.output_path, garbage=4, deflate=True, clean=True)
                 self.progress.emit(100)
@@ -5713,6 +5925,7 @@ class PdfCompressorThread(QThread):
                 new_doc = fitz.open()
                 for i in range(total_pages):
                     if self.is_cancelled:
+                        self.finished_compress.emit(False, "İşlem iptal edildi.", "")
                         return
                     page = doc[i]
                     # Render page to low dpi image
@@ -5724,15 +5937,25 @@ class PdfCompressorThread(QThread):
                     self.progress.emit(int(((i + 1) / total_pages) * 90))
                     
                 if self.is_cancelled:
+                    self.finished_compress.emit(False, "İşlem iptal edildi.", "")
                     return
                 new_doc.save(self.output_path, garbage=4, deflate=True)
-                new_doc.close()
                 self.progress.emit(100)
                 
-            doc.close()
             self.finished_compress.emit(True, "Sıkıştırma tamamlandı.", self.output_path)
         except Exception as e:
             self.finished_compress.emit(False, f"Hata oluştu: {str(e)}", "")
+        finally:
+            if new_doc is not None:
+                try:
+                    new_doc.close()
+                except Exception:
+                    pass
+            if doc is not None:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
 
 
 class PdfCompressorTab(QWidget):
@@ -5747,14 +5970,15 @@ class PdfCompressorTab(QWidget):
         
     def init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(40, 40, 40, 40)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
         
         title = QLabel("PDF Sıkıştırıcı")
-        title.setStyleSheet("font-size: 24px; font-weight: bold; color: #FFFFFF;")
+        title.setStyleSheet("font-size: 18px; font-weight: bold; color: #FFFFFF;")
         layout.addWidget(title)
         
         desc = QLabel("Büyük boyutlu PDF dosyalarınızı optimize edin ve küçültün.")
-        desc.setStyleSheet("color: #AAAAAA; font-size: 14px; margin-bottom: 20px;")
+        desc.setStyleSheet("color: #999999; font-size: 12px;")
         layout.addWidget(desc)
         
         # File selection area
@@ -5806,23 +6030,29 @@ class PdfCompressorTab(QWidget):
         layout.addWidget(opt_frame)
         
         # Action area
-        action_layout = QHBoxLayout()
+        action_box = QVBoxLayout()
+        action_box.setSpacing(8)
+        action_row = QHBoxLayout()
         self.btn_compress = QPushButton("Sıkıştır ve Kaydet")
         self.btn_compress.setObjectName("sleekPrimaryBtn")
         self.btn_compress.setFixedWidth(200)
         self.btn_compress.setEnabled(False)
         self.btn_compress.clicked.connect(self.compress_pdf)
-        action_layout.addWidget(self.btn_compress)
+        action_row.addWidget(self.btn_compress)
+        action_row.addStretch()
+        action_box.addLayout(action_row)
+
         warn = QLabel("Not: E-imzalı belgelerde sıkıştırma işlemi imzanın geçerliliğini bozabilir.")
-        warn.setStyleSheet("color: #D32F2F; font-size: 13px; font-weight: bold; margin-left: 15px;")
-        action_layout.addWidget(warn)
+        warn.setWordWrap(True)
+        warn.setStyleSheet("color: #EF5350; font-size: 12px; font-weight: bold;")
+        action_box.addWidget(warn)
         
         self.progress_bar = QProgressBar()
         self.progress_bar.setVisible(False)
         self.progress_bar.setTextVisible(False)
-        action_layout.addWidget(self.progress_bar)
+        action_box.addWidget(self.progress_bar)
         
-        layout.addLayout(action_layout)
+        layout.addLayout(action_box)
         
         self.lbl_result = QLabel("")
         self.lbl_result.setStyleSheet("color: #4CAF50; font-size: 14px; margin-top: 10px;")
@@ -6356,22 +6586,23 @@ class PdfProToolsTab(QWidget):
         header.setStyleSheet("font-size: 20px; font-weight: bold; color: #FFFFFF;")
         layout.addWidget(header)
 
-        sub = QLabel("Filigran ve otomatik sayfa numarası ekleme, akıllı PDF bölme ve fotoğraflardan tek tıkla PDF oluşturma.")
+        sub = QLabel("Filigran & sayfa numarası ekleme, akıllı PDF bölme, resimlerden PDF, iki PDF karşılaştırma ve gömülü görsel ayıklama.")
+        sub.setWordWrap(True)
         sub.setStyleSheet("color: #999999; font-size: 12px;")
         layout.addWidget(sub)
 
-        file_bar = QFrame()
-        file_bar.setObjectName("cleanCard")
-        fb_l = QHBoxLayout(file_bar)
+        self.file_bar = QFrame()
+        self.file_bar.setObjectName("cleanCard")
+        fb_l = QHBoxLayout(self.file_bar)
         fb_l.setContentsMargins(14, 10, 14, 10)
-        self.file_lbl = QLabel("Henüz PDF seçilmedi (Filigran ve Bölme için)")
+        self.file_lbl = QLabel("Henüz PDF seçilmedi (Filigran, Bölme ve Görsel Ayıkla için)")
         self.file_lbl.setStyleSheet("font-weight: bold; color: #E2E2E2;")
         fb_l.addWidget(self.file_lbl, stretch=1)
         btn_pick = QPushButton("PDF Dosyası Seç")
         btn_pick.setObjectName("primaryRedBtn")
         btn_pick.clicked.connect(self.select_pdf)
         fb_l.addWidget(btn_pick)
-        layout.addWidget(file_bar)
+        layout.addWidget(self.file_bar)
 
         self.tabs = QTabWidget()
         self.tabs.setStyleSheet(
@@ -6385,6 +6616,7 @@ class PdfProToolsTab(QWidget):
         self._build_img2pdf_tab()
         self._build_compare_tab()
         self._build_extract_images_tab()
+        self.tabs.currentChanged.connect(lambda idx: self.file_bar.setVisible(idx not in (2, 3)))
         layout.addWidget(self.tabs, stretch=1)
 
     def _build_watermark_tab(self):
@@ -6526,6 +6758,11 @@ class PdfProToolsTab(QWidget):
         btn_dn.setObjectName("neutralBtn")
         btn_dn.clicked.connect(lambda: self._move_img(1))
         top_r.addWidget(btn_dn)
+
+        btn_rm = QPushButton("Seçileni Çıkar")
+        btn_rm.setObjectName("neutralBtn")
+        btn_rm.clicked.connect(self._remove_selected_img)
+        top_r.addWidget(btn_rm)
 
         btn_clr = QPushButton("Listeyi Temizle")
         btn_clr.setObjectName("neutralBtn")
@@ -6876,6 +7113,12 @@ class PdfProToolsTab(QWidget):
         self.image_paths.clear()
         self.img_list.clear()
 
+    def _remove_selected_img(self):
+        row = self.img_list.currentRow()
+        if 0 <= row < len(self.image_paths):
+            self.image_paths.pop(row)
+            self.img_list.takeItem(row)
+
     def create_pdf_from_images(self):
         if not self.image_paths:
             QMessageBox.warning(self, "Uyarı", "Lütfen önce en az bir resim ekleyin.")
@@ -6952,7 +7195,7 @@ class PdfProToolsTab(QWidget):
         btn_extract = QPushButton("Görselleri Klasöre Çıkar...")
         btn_extract.setObjectName("primaryRedBtn")
         btn_extract.setFixedWidth(220)
-        btn_extract.clicked.connect(self.extract_embedded_images)
+        btn_extract.clicked.connect(lambda: self.extract_embedded_images())
         cl.addWidget(btn_extract)
 
         self.extract_img_status = QLabel("")
@@ -6968,7 +7211,7 @@ class PdfProToolsTab(QWidget):
         if not self.current_pdf_path or not os.path.exists(self.current_pdf_path):
             QMessageBox.warning(self, "Uyarı", "Lütfen önce yukarıdan bir PDF dosyası seçin.")
             return 0
-        if out_dir is None:
+        if not isinstance(out_dir, str) or not out_dir:
             out_dir = QFileDialog.getExistingDirectory(self, "Görsellerin Kaydedileceği Klasörü Seçin")
             if not out_dir:
                 return 0
@@ -6987,6 +7230,7 @@ class PdfProToolsTab(QWidget):
                 page = doc[p_idx]
                 for img_info in page.get_images(full=True):
                     xref = img_info[0]
+                    smask = img_info[1] if len(img_info) > 1 else 0
                     if xref in seen_xrefs:
                         continue
                     seen_xrefs.add(xref)
@@ -7001,7 +7245,23 @@ class PdfProToolsTab(QWidget):
                     if skip_tiny and (w_px < 48 or h_px < 48):
                         continue
                     ext = str(base_img.get("ext", "png")).lower()
+                    cs_name = str(base_img.get("colorspace", "")).lower()
                     img_bytes = base_img["image"]
+                    # Handle alpha mask (SMask) or CMYK / exotic formats safely as PNG
+                    if smask > 0 or ext not in ("png", "jpg", "jpeg") or "cmyk" in cs_name or base_img.get("cs-name", "").upper().endswith("CMYK"):
+                        try:
+                            pix = fitz.Pixmap(doc, xref)
+                            if smask > 0:
+                                mask_pix = fitz.Pixmap(doc, smask)
+                                if pix.n - pix.alpha > 3:
+                                    pix = fitz.Pixmap(fitz.csRGB, pix)
+                                pix = fitz.Pixmap(pix, mask_pix)
+                            elif pix.n - pix.alpha > 3:
+                                pix = fitz.Pixmap(fitz.csRGB, pix)
+                            img_bytes = pix.tobytes("png")
+                            ext = "png"
+                        except Exception:
+                            pass
                     saved_count += 1
                     out_path = os.path.join(out_dir, f"{base_name}_S{p_idx + 1}_Gorsel{saved_count}.{ext}")
                     with open(out_path, "wb") as f_out:
@@ -7082,43 +7342,46 @@ class MainWindow(QMainWindow):
 
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(160)
+        self.sidebar.setFixedWidth(188)
         sb_layout = QVBoxLayout(self.sidebar)
-        sb_layout.setContentsMargins(8, 12, 8, 12)
+        sb_layout.setContentsMargins(10, 12, 10, 12)
         sb_layout.setSpacing(4)
 
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        search_layout = QHBoxLayout()
-        search_layout.setSpacing(4)
-        
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Ara... (Ctrl+F)")
+        self.search_edit.setPlaceholderText("Belgede ara... (Ctrl+F)")
         self.search_edit.textChanged.connect(self.on_search_text_changed)
         self.search_edit.returnPressed.connect(self.on_search_next)
         self.search_edit.installEventFilter(self)
-        search_layout.addWidget(self.search_edit)
+        sb_layout.addWidget(self.search_edit)
+
+        search_nav_row = QHBoxLayout()
+        search_nav_row.setContentsMargins(2, 0, 2, 0)
+        search_nav_row.setSpacing(4)
 
         self.search_count_lbl = QLabel("0/0")
-        self.search_count_lbl.setStyleSheet("color: #888888; font-size: 10px; min-width: 25px;")
-        self.search_count_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        search_layout.addWidget(self.search_count_lbl)
-        
-        self.search_prev_btn = QPushButton("▲")
-        self.search_prev_btn.setFixedSize(20, 20)
-        self.search_prev_btn.setObjectName("framelessIconBtn")
-        self.search_prev_btn.clicked.connect(self.on_search_prev)
-        search_layout.addWidget(self.search_prev_btn)
-        
-        self.search_next_btn = QPushButton("▼")
-        self.search_next_btn.setFixedSize(20, 20)
-        self.search_next_btn.setObjectName("framelessIconBtn")
-        self.search_next_btn.clicked.connect(self.on_search_next)
-        search_layout.addWidget(self.search_next_btn)
+        self.search_count_lbl.setStyleSheet("color: #888888; font-size: 11px;")
+        search_nav_row.addWidget(self.search_count_lbl)
+        search_nav_row.addStretch()
 
-        sb_layout.addLayout(search_layout)
-        sb_layout.addSpacing(8)
+        self.search_prev_btn = QPushButton("▲")
+        self.search_prev_btn.setFixedSize(22, 20)
+        self.search_prev_btn.setObjectName("framelessIconBtn")
+        self.search_prev_btn.setToolTip("Önceki Eşleşme (Shift+F3)")
+        self.search_prev_btn.clicked.connect(self.on_search_prev)
+        search_nav_row.addWidget(self.search_prev_btn)
+
+        self.search_next_btn = QPushButton("▼")
+        self.search_next_btn.setFixedSize(22, 20)
+        self.search_next_btn.setObjectName("framelessIconBtn")
+        self.search_next_btn.setToolTip("Sonraki Eşleşme (F3)")
+        self.search_next_btn.clicked.connect(self.on_search_next)
+        search_nav_row.addWidget(self.search_next_btn)
+
+        sb_layout.addLayout(search_nav_row)
+        sb_layout.addSpacing(6)
 
         # Ctrl+F Shortcut
         search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
@@ -7128,7 +7391,7 @@ class MainWindow(QMainWindow):
         header1.setObjectName("sidebarHeader")
         sb_layout.addWidget(header1)
 
-        btn_recent = QPushButton("En Son")
+        btn_recent = QPushButton("Ana Sayfa")
         btn_recent.setObjectName("sidebarNavBtn")
         btn_recent.setCheckable(True)
         btn_recent.setChecked(True)
@@ -7147,14 +7410,14 @@ class MainWindow(QMainWindow):
         header2.setObjectName("sidebarHeader")
         sb_layout.addWidget(header2)
 
-        btn_merge = QPushButton("Birleştirici")
+        btn_merge = QPushButton("PDF Birleştir")
         btn_merge.setObjectName("sidebarNavBtn")
         btn_merge.setCheckable(True)
         btn_merge.clicked.connect(lambda: self.switch_tab(2))
         self.btn_group.addButton(btn_merge, 2)
         sb_layout.addWidget(btn_merge)
 
-        btn_page = QPushButton("Sayfa Yönetimi")
+        btn_page = QPushButton("Sayfa Düzenle && Ayır")
         btn_page.setObjectName("sidebarNavBtn")
         btn_page.setCheckable(True)
         btn_page.clicked.connect(lambda: self.switch_tab(3))
@@ -7257,7 +7520,7 @@ class MainWindow(QMainWindow):
                 self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
             theme = cfg.get("reading_theme", "normal")
             if theme in ("normal", "dark", "sepia") and hasattr(self, "doc_viewer_tab"):
-                self.doc_viewer_tab.reading_theme = theme
+                self.doc_viewer_tab.set_reading_theme(theme)
         except Exception:
             pass
 
@@ -7489,7 +7752,9 @@ class MainWindow(QMainWindow):
     def show_shortcuts_dialog(self):
         dlg = QDialog(self)
         dlg.setWindowTitle("Klavye Kısayolları - PDF Stüdyosu")
-        dlg.setMinimumSize(520, 520)
+        dlg.setMinimumSize(540, 560)
+        dlg.setStyleSheet(FLAT_DARK_STYLE)
+        apply_dark_title_bar(dlg)
         lay = QVBoxLayout(dlg)
         title = QLabel("Klavye Kısayolları Rehberi")
         title.setStyleSheet("font-size: 15px; font-weight: bold; color: #FFFFFF; margin-bottom: 6px;")
@@ -7497,25 +7762,31 @@ class MainWindow(QMainWindow):
 
         shortcuts_data = [
             ("Ctrl + O", "PDF Belgesi Aç"),
-            ("Ctrl + S", "Farklı Kaydet"),
+            ("Ctrl + S", "Farklı Kaydet (Editörde: Değişiklikleri Kaydet)"),
             ("Ctrl + P", "Belgeyi Yazdır"),
+            ("Ctrl + D", "Belge Özellikleri (Boyut, Sayfa Ölçüsü, Fontlar)"),
             ("Ctrl + W / Ctrl + F4", "Aktif Belge Sekmesini Kapat"),
             ("Ctrl + Tab / Ctrl + Shift + Tab", "Açık PDF Sekmeleri Arasında Geçiş"),
             ("Ctrl + C / Ctrl + A", "Seçili Metni Kopyala / Sayfadaki Tüm Metni Seç"),
-            ("Ctrl + F / F3 / Shift + F3", "Belgede Ara / Sonraki / Önceki Sonuç"),
+            ("Ctrl + F / F3 / Shift + F3", "Belgede Ara & Vurgula / Sonraki / Önceki Sonuç"),
             ("Ctrl + Fare Tekerleği", "İmleç Odaklı Yakınlaştır / Uzaklaştır"),
+            ("Orta Fare Tuşu / El Aracı", "Yakınlaştırılmış Sayfayı Sürükleyerek Kaydır (Pan)"),
+            ("Sürükle - Bırak", "PDF Dosyasını Pencereye Bırakarak Doğrudan Aç"),
+            ("Tıklanabilir Bağlantılar", "PDF İçi Sayfa ve Web Bağlantılarını Tıklayarak Aç"),
             ("Ctrl + + / Ctrl + -", "Yakınlaştır / Uzaklaştır"),
             ("Ctrl + 0 / Ctrl + 1 / Ctrl + 2", "Sayfayı Sığdır / %100 Gerçek Boyut / Genişliğe Sığdır"),
             ("Space / Shift + Space", "Bir Ekran Aşağı / Yukarı Kaydır"),
             ("Page Down / Page Up / Sol / Sağ", "Sonraki / Önceki Sayfa"),
             ("Home / End / Ctrl + G", "İlk Sayfa / Son Sayfa / Sayfaya Git"),
             ("Ctrl + R / Ctrl + Shift + R", "Sayfayı 90° Sağa / Sola Döndür"),
+            ("Ctrl + Z / Ctrl + Y / Ctrl + Shift + Z", "Doldur & İmzala: Geri Al / İleri Al"),
+            ("Delete / Backspace", "Doldur & İmzala: Seçili Öğeyi Sil"),
             ("F4 / Ctrl + Shift + B", "İçindekiler & Sayfa Önizleme Panelini Aç / Kapat"),
             ("Ctrl + Shift + D", "Gece Okuma Modu (Karanlık) Aç / Kapat"),
             ("Ctrl + Shift + E", "Sepya Okuma Modu (Göz Koruma) Aç / Kapat"),
             ("Ctrl + B", "Sol Uygulama Kenar Çubuğunu Gizle / Göster"),
             ("F11 / Escape", "Tam Ekran Aç / Kapat / Seçimi ve Aramayı Temizle"),
-            ("Alt + 1 ... Alt + 9", "Uygulama Araçları Arasında Hızlı Geçiş"),
+            ("Alt + 1 ... Alt + 9 / Alt + 0", "Uygulama Araçları Arasında Hızlı Geçiş"),
             ("F1", "Bu Kısayol Rehberini Aç"),
         ]
 
@@ -7597,9 +7868,10 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+R"), self, activated=self._if_viewer(self.doc_viewer_tab.rotate_clockwise))
         QShortcut(QKeySequence("Ctrl+Shift+R"), self, activated=self._if_viewer(self.doc_viewer_tab.rotate_counter_clockwise))
 
-        # Quick App Tool Switch (Alt+1 .. Alt+8)
+        # Quick App Tool Switch (Alt+1 .. Alt+9, Alt+0 for Belge Araçları)
         for tab_i in range(9):
             QShortcut(QKeySequence(f"Alt+{tab_i + 1}"), self, activated=lambda idx=tab_i: self.switch_tab(idx))
+        QShortcut(QKeySequence("Alt+0"), self, activated=lambda: self.switch_tab(9))
 
         # Search & Help Shortcuts
         QShortcut(QKeySequence("F3"), self, activated=self.on_search_next)
@@ -7752,22 +8024,29 @@ def main():
         local_server = QLocalServer(app)
         if local_server.listen(server_name):
             def _on_new_instance_msg():
+                incoming = []
                 while local_server.hasPendingConnections():
                     sock = local_server.nextPendingConnection()
-                    if sock.waitForReadyRead(300):
+                    if sock.bytesAvailable() > 0 or sock.waitForReadyRead(300):
                         raw = bytes(sock.readAll()).decode("utf-8", errors="ignore")
                         try:
                             items = json.loads(raw)
+                            if isinstance(items, list):
+                                incoming.extend(items)
                         except Exception:
-                            items = []
+                            pass
+                    sock.disconnectFromServer()
+                    sock.deleteLater()
+                if incoming:
+                    def _handle_incoming():
                         if window.isMinimized():
                             window.showNormal()
                         window.raise_()
                         window.activateWindow()
-                        for p in items:
+                        for p in incoming:
                             if p != "__RAISE__" and os.path.exists(p) and p.lower().endswith(".pdf"):
                                 window.open_file_from_cmd(p)
-                    sock.disconnectFromServer()
+                    QTimer.singleShot(0, _handle_incoming)
             local_server.newConnection.connect(_on_new_instance_msg)
 
     window.show()

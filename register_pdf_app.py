@@ -53,9 +53,9 @@ def register_pdf_association(exe_path=None, ico_path=None):
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\PDFStudyo.Document") as k:
         winreg.SetValue(k, "", winreg.REG_SZ, "PDF Stüdyosu Belgesi")
         winreg.SetValueEx(k, "FriendlyTypeName", 0, winreg.REG_SZ, "PDF Belgesi (PDF Stüdyosu)")
-        winreg.SetValueEx(k, "AppUserModelId", 0, winreg.REG_SZ, "PDFStudyo.Desktop.App")
+        winreg.SetValueEx(k, "AppUserModelId", 0, winreg.REG_SZ, "PDFStudyo.DesktopApp.Unique.v1")
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\PDFStudyo.Document\Application") as k:
-        winreg.SetValueEx(k, "AppUserModelId", 0, winreg.REG_SZ, "PDFStudyo.Desktop.App")
+        winreg.SetValueEx(k, "AppUserModelId", 0, winreg.REG_SZ, "PDFStudyo.DesktopApp.Unique.v1")
         winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, "PDF Stüdyosu")
         winreg.SetValueEx(k, "ApplicationDescription", 0, winreg.REG_SZ, "PDF Stüdyosu Masaüstü PDF Okuyucu ve Düzenleyici")
         winreg.SetValueEx(k, "ApplicationCompany", 0, winreg.REG_SZ, "PDF Stüdyosu")
