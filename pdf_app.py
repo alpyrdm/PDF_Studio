@@ -1076,26 +1076,155 @@ class PdfViewerScrollArea(QScrollArea):
 
 
 
+class _AutoScrollAnchorWidget(QWidget):
+    """Chrome/Acrobat-style circular middle-click auto-scroll anchor indicator."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(28, 28)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.hide()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(211, 47, 47, 220), 1.6))
+        p.setBrush(QColor(24, 24, 24, 215))
+        p.drawEllipse(2, 2, 24, 24)
+        # Center dot
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 235))
+        p.drawEllipse(12, 12, 4, 4)
+        # Up & down arrows
+        p.setPen(QPen(QColor(240, 240, 240, 230), 1.6))
+        p.drawLine(14, 6, 11, 9)
+        p.drawLine(14, 6, 17, 9)
+        p.drawLine(14, 22, 11, 19)
+        p.drawLine(14, 22, 17, 19)
+        p.end()
+
+
 class ViewerWheelFilter(QObject):
     def __init__(self, viewer_tab):
         super().__init__()
         self.viewer = viewer_tab
+        self._autoscroll_active = False
+        self._autoscroll_origin = None
+        self._autoscroll_dragged = False
+        self._autoscroll_anchor = None
+        self._autoscroll_timer = QTimer(self)
+        self._autoscroll_timer.setInterval(16)
+        self._autoscroll_timer.timeout.connect(self._autoscroll_tick)
+
+    def _is_in_viewer_scroll(self, obj):
+        if not isinstance(obj, QWidget) or not hasattr(self.viewer, 'scroll_area'):
+            return False
+        sa = self.viewer.scroll_area
+        return sa.isVisible() and (sa.isAncestorOf(obj) or obj is sa or obj is sa.viewport())
+
+    def _start_autoscroll(self):
+        sa = self.viewer.scroll_area
+        vp = sa.viewport()
+        self._autoscroll_active = True
+        self._autoscroll_dragged = False
+        self._autoscroll_origin = QCursor.pos()
+        if self._autoscroll_anchor is None or self._autoscroll_anchor.parent() is not vp:
+            self._autoscroll_anchor = _AutoScrollAnchorWidget(vp)
+        local_pt = vp.mapFromGlobal(self._autoscroll_origin)
+        self._autoscroll_anchor.move(local_pt.x() - 14, local_pt.y() - 14)
+        self._autoscroll_anchor.show()
+        self._autoscroll_anchor.raise_()
+        QApplication.setOverrideCursor(Qt.CursorShape.SizeAllCursor)
+        self._autoscroll_timer.start()
+
+    def _stop_autoscroll(self):
+        if not self._autoscroll_active:
+            return
+        self._autoscroll_active = False
+        self._autoscroll_origin = None
+        self._autoscroll_dragged = False
+        self._autoscroll_timer.stop()
+        if self._autoscroll_anchor is not None:
+            self._autoscroll_anchor.hide()
+        while QApplication.overrideCursor() is not None:
+            QApplication.restoreOverrideCursor()
+
+    def _autoscroll_tick(self):
+        if not self._autoscroll_active or self._autoscroll_origin is None:
+            self._stop_autoscroll()
+            return
+        sa = getattr(self.viewer, 'scroll_area', None)
+        if not sa or not sa.isVisible():
+            self._stop_autoscroll()
+            return
+        cur = QCursor.pos()
+        dx = cur.x() - self._autoscroll_origin.x()
+        dy = cur.y() - self._autoscroll_origin.y()
+        if abs(dx) > 10 or abs(dy) > 10:
+            self._autoscroll_dragged = True
+
+        def _speed(d):
+            ad = abs(d)
+            if ad < 8:
+                return 0
+            eff = ad - 8
+            val = min(90.0, eff * 0.16 + (eff * eff) * 0.0018)
+            return int(round(val)) if d > 0 else -int(round(val))
+
+        sx = _speed(dx)
+        sy = _speed(dy)
+        if sy != 0:
+            vsb = sa.verticalScrollBar()
+            vsb.setValue(vsb.value() + sy)
+        if sx != 0:
+            hsb = sa.horizontalScrollBar()
+            hsb.setValue(hsb.value() + sx)
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Wheel:
-            if isinstance(obj, QWidget):
-                if (hasattr(self.viewer, 'scroll_area') and 
-                    (self.viewer.scroll_area.isAncestorOf(obj) or 
-                     obj is self.viewer.scroll_area or 
-                     obj is self.viewer.scroll_area.viewport())):
-                    if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-                        delta = event.angleDelta().y()
-                        if delta != 0:
-                            step = 1 if delta > 0 else -1
-                            vp = self.viewer.scroll_area.viewport()
-                            pos_in_vp = vp.mapFromGlobal(QCursor.pos())
-                            self.viewer.zoom_around_cursor(step, pos_in_vp)
-                        return True
+        etype = event.type()
+        if etype == QEvent.Type.Wheel:
+            if self._autoscroll_active:
+                self._stop_autoscroll()
+            if self._is_in_viewer_scroll(obj):
+                if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                    delta = event.angleDelta().y()
+                    if delta != 0:
+                        step = 1 if delta > 0 else -1
+                        vp = self.viewer.scroll_area.viewport()
+                        pos_in_vp = vp.mapFromGlobal(QCursor.pos())
+                        self.viewer.zoom_around_cursor(step, pos_in_vp)
+                    return True
+        elif etype == QEvent.Type.MouseButtonPress:
+            if self._autoscroll_active:
+                self._stop_autoscroll()
+                return True
+            if event.button() == Qt.MouseButton.MiddleButton and self._is_in_viewer_scroll(obj):
+                self._start_autoscroll()
+                return True
+        elif etype == QEvent.Type.MouseButtonRelease:
+            if self._autoscroll_active and event.button() == Qt.MouseButton.MiddleButton:
+                if self._autoscroll_dragged:
+                    self._stop_autoscroll()
+                return True
+        elif etype == QEvent.Type.MouseMove:
+            if self._autoscroll_active and self._autoscroll_origin is not None:
+                cur = QCursor.pos()
+                dx = cur.x() - self._autoscroll_origin.x()
+                dy = cur.y() - self._autoscroll_origin.y()
+                if abs(dx) > 10 or abs(dy) > 10:
+                    self._autoscroll_dragged = True
+                    desired = Qt.CursorShape.SizeVerCursor if abs(dy) >= abs(dx) * 1.5 else (
+                        Qt.CursorShape.SizeHorCursor if abs(dx) >= abs(dy) * 1.5 else Qt.CursorShape.SizeAllCursor
+                    )
+                    if QApplication.overrideCursor() is None or QApplication.overrideCursor().shape() != desired:
+                        QApplication.changeOverrideCursor(desired)
+        elif etype == QEvent.Type.KeyPress:
+            if self._autoscroll_active and event.key() == Qt.Key.Key_Escape:
+                self._stop_autoscroll()
+                return True
+        elif etype == QEvent.Type.WindowDeactivate:
+            if self._autoscroll_active:
+                self._stop_autoscroll()
         return super().eventFilter(obj, event)
 
 
@@ -1302,9 +1431,7 @@ class SelectablePdfPageLabel(QLabel):
         self.update()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.MiddleButton or (
-            event.button() == Qt.MouseButton.LeftButton and getattr(self.viewer, "pan_mode", False)
-        ):
+        if event.button() == Qt.MouseButton.LeftButton and getattr(self.viewer, "pan_mode", False):
             self._panning = True
             self._pan_start_global = event.globalPosition()
             sa = self.viewer.scroll_area
