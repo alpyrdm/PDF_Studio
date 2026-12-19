@@ -475,7 +475,7 @@ QPushButton#tabCloseBtn {
     font-size: 13px;
     font-weight: bold;
     padding: 0px 0px 1px 0px;
-    margin-right: 4px;
+    margin: 0px;
     outline: none;
     min-width: 18px;
     max-width: 18px;
@@ -483,7 +483,7 @@ QPushButton#tabCloseBtn {
     max-height: 18px;
 }
 QPushButton#tabCloseBtn:hover {
-    background-color: rgba(211, 47, 47, 0.28);
+    background-color: rgba(211, 47, 47, 0.35);
     color: #FFFFFF;
 }
 
@@ -1629,7 +1629,8 @@ class PdfDocumentViewerTab(QWidget):
 
         # Row 1: Sidebar Toggle + Open + Full-Width Document Tabs
         tab_row_frame = QFrame()
-        tab_row_frame.setStyleSheet("background-color: #141414; border-bottom: 1px solid #242424;")
+        tab_row_frame.setObjectName("tabRowFrame")
+        tab_row_frame.setStyleSheet("QFrame#tabRowFrame { background-color: #141414; border-bottom: 1px solid #242424; }")
         tab_row = QHBoxLayout(tab_row_frame)
         tab_row.setContentsMargins(8, 5, 8, 5)
         tab_row.setSpacing(6)
@@ -1667,7 +1668,8 @@ class PdfDocumentViewerTab(QWidget):
 
         # Row 2: Panel, Page Navigation, Zoom, Hand Tool, View Menu, Print & Save As
         ctrl_row_frame = QFrame()
-        ctrl_row_frame.setStyleSheet("background-color: #1A1A1A; border-bottom: 1px solid #262626;")
+        ctrl_row_frame.setObjectName("ctrlRowFrame")
+        ctrl_row_frame.setStyleSheet("QFrame#ctrlRowFrame { background-color: #1A1A1A; border-bottom: 1px solid #262626; }")
         tb_layout = QHBoxLayout(ctrl_row_frame)
         tb_layout.setContentsMargins(8, 4, 8, 4)
         tb_layout.setSpacing(6)
@@ -2018,23 +2020,31 @@ class PdfDocumentViewerTab(QWidget):
             # (left margin reservation is the root cause of the "C" being clipped)
             self.doc_tab_bar.setTabButton(tab_idx, QTabBar.ButtonPosition.LeftSide, None)
 
-            # Close button: dynamically finds its own tab index so it works after reordering
+            # Close button wrapped with right inset so × sits cleanly inside the rounded tab border
+            close_wrap = QWidget()
+            close_wrap.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            close_wrap.setStyleSheet("background: transparent;")
+            cw_lay = QHBoxLayout(close_wrap)
+            cw_lay.setContentsMargins(0, 0, 10, 0)
+            cw_lay.setSpacing(0)
+
             close_btn = QPushButton("×")
             close_btn.setObjectName("tabCloseBtn")
             close_btn.setFixedSize(18, 18)
             close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            cw_lay.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignVCenter)
 
-            def make_close(btn):
+            def make_close(wrap):
                 def do_close():
                     for i in range(self.doc_tab_bar.count()):
-                        if self.doc_tab_bar.tabButton(i, QTabBar.ButtonPosition.RightSide) is btn:
+                        if self.doc_tab_bar.tabButton(i, QTabBar.ButtonPosition.RightSide) is wrap:
                             self.close_doc_tab(i)
                             break
                 return do_close
 
-            close_btn.clicked.connect(make_close(close_btn))
-            self.doc_tab_bar.setTabButton(tab_idx, QTabBar.ButtonPosition.RightSide, close_btn)
+            close_btn.clicked.connect(make_close(close_wrap))
+            self.doc_tab_bar.setTabButton(tab_idx, QTabBar.ButtonPosition.RightSide, close_wrap)
 
             self.doc_tab_bar.setCurrentIndex(tab_idx)
             self.doc_tab_bar.blockSignals(False)
