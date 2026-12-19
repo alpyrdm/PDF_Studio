@@ -50,9 +50,9 @@ from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
 from PyQt6.QtGui import (
     QPixmap, QImage, QColor, QPen, QBrush, QFont, QPainter, QPainterPath,
     QCursor, QTransform, QIcon, QKeySequence, QShortcut, QAction, QActionGroup, QDragEnterEvent, QDropEvent,
-    QWheelEvent, QKeyEvent, QFontMetricsF, QFontDatabase
+    QWheelEvent, QKeyEvent, QFontMetricsF, QFontDatabase, QDesktopServices
 )
-from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QSize, pyqtSignal, QThread, QTimer, QEvent, QObject, QBuffer, QIODevice
+from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QRectF, QSize, pyqtSignal, QThread, QTimer, QEvent, QObject, QBuffer, QIODevice, QUrl
 
 # Application Base Directories and Asset Paths
 if getattr(sys, 'frozen', False):
@@ -1024,9 +1024,12 @@ class SelectablePdfPageLabel(QLabel):
         self.selected_rects_pdf = []
         self.selected_text = ""
         self._words_cache = None
+        self._links_cache = None
+        self._hovered_link = None
+        self._press_pos_widget = None
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setCursor(Qt.CursorShape.IBeamCursor)
-        self.setMouseTracking(False)
+        self.setMouseTracking(True)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
 
@@ -1052,6 +1055,74 @@ class SelectablePdfPageLabel(QLabel):
             except Exception:
                 self._words_cache = []
         return self._words_cache
+
+    def _get_links(self):
+        if self._links_cache is None:
+            page = self._get_page()
+            if not page:
+                return []
+            links = []
+            try:
+                raw_links = page.get_links() or []
+                for lk in raw_links:
+                    r = lk.get("from")
+                    if not r:
+                        continue
+                    qrect = QRectF(r.x0, r.y0, r.width, r.height)
+                    kind = lk.get("kind")
+                    uri = lk.get("uri")
+                    if uri:
+                        links.append({"rect": qrect, "kind": "uri", "uri": str(uri).strip()})
+                    elif kind == fitz.LINK_GOTO and lk.get("page", -1) >= 0:
+                        links.append({"rect": qrect, "kind": "goto", "page": int(lk["page"])})
+                    elif kind == fitz.LINK_NAMED:
+                        named = str(lk.get("name", "")).lower()
+                        curr = self.viewer.get_current_doc()
+                        total = len(curr.doc) if (curr and curr.doc) else 0
+                        if named == "nextpage" and self.page_idx + 1 < total:
+                            links.append({"rect": qrect, "kind": "goto", "page": self.page_idx + 1})
+                        elif named == "prevpage" and self.page_idx > 0:
+                            links.append({"rect": qrect, "kind": "goto", "page": self.page_idx - 1})
+                        elif named == "firstpage":
+                            links.append({"rect": qrect, "kind": "goto", "page": 0})
+                        elif named == "lastpage" and total > 0:
+                            links.append({"rect": qrect, "kind": "goto", "page": total - 1})
+
+                # Also detect plain-text URLs not wrapped in PDF link annotations
+                url_re = re.compile(r"^(?:https?://|www\.|mailto:)[^\s<>\"']+$", re.IGNORECASE)
+                for w in self._get_words():
+                    txt = w[4].strip("()[]{}<>,.;:\"'")
+                    if url_re.match(txt):
+                        wr = QRectF(w[0], w[1], w[2] - w[0], w[3] - w[1])
+                        if any(existing["rect"].intersects(wr) for existing in links):
+                            continue
+                        full_uri = txt if (txt.lower().startswith(("http://", "https://", "mailto:"))) else f"https://{txt}"
+                        links.append({"rect": wr, "kind": "uri", "uri": full_uri})
+            except Exception:
+                pass
+            self._links_cache = links
+        return self._links_cache
+
+    def _link_at_pdf(self, pt):
+        for lk in self._get_links():
+            if lk["rect"].adjusted(-1.5, -1.5, 1.5, 1.5).contains(pt):
+                return lk
+        return None
+
+    def _activate_link(self, link):
+        if not link:
+            return
+        if link["kind"] == "uri":
+            uri = link["uri"]
+            qurl = QUrl(uri)
+            scheme = qurl.scheme().lower()
+            if scheme in ("http", "https", "mailto"):
+                QDesktopServices.openUrl(qurl)
+                if hasattr(self.viewer, "status_callback"):
+                    self.viewer.status_callback(f"Bağlantı açıldı: {uri}")
+        elif link["kind"] == "goto":
+            target = link["page"]
+            self.viewer.go_to_page(target, announce=True)
 
     def _widget_to_pdf(self, pt):
         page = self._get_page()
@@ -1141,6 +1212,7 @@ class SelectablePdfPageLabel(QLabel):
         if event.button() == Qt.MouseButton.LeftButton:
             self.viewer.clear_all_selections()
             self._selecting = True
+            self._press_pos_widget = event.position()
             self._sel_start_pdf = self._widget_to_pdf(event.position())
             self._sel_end_pdf = self._sel_start_pdf
             event.accept()
@@ -1154,11 +1226,40 @@ class SelectablePdfPageLabel(QLabel):
                 self._update_selection_from_points(self._sel_start_pdf, self._sel_end_pdf)
             event.accept()
             return
+        # Hover detection over clickable PDF links
+        pt_pdf = self._widget_to_pdf(event.position())
+        lk = self._link_at_pdf(pt_pdf)
+        if lk is not self._hovered_link:
+            self._hovered_link = lk
+            if lk:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+                if lk["kind"] == "uri":
+                    self.setToolTip(lk["uri"])
+                else:
+                    self.setToolTip(f"Sayfa {lk['page'] + 1}'e git")
+            else:
+                self.setCursor(Qt.CursorShape.IBeamCursor)
+                self.setToolTip("")
         super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        if self._hovered_link is not None:
+            self._hovered_link = None
+            self.setCursor(Qt.CursorShape.IBeamCursor)
+            self.setToolTip("")
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._selecting:
             self._selecting = False
+            drag_dist = 999.0
+            if self._press_pos_widget is not None:
+                drag_dist = (event.position() - self._press_pos_widget).manhattanLength()
+            self._press_pos_widget = None
+            if drag_dist < 5.0 and not self.selected_text:
+                lk = self._link_at_pdf(self._widget_to_pdf(event.position()))
+                if lk:
+                    self._activate_link(lk)
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -1187,10 +1288,25 @@ class SelectablePdfPageLabel(QLabel):
             "QMenu::separator { height: 1px; background: #333333; margin: 4px 6px; }"
         )
         if self.selected_text:
-            act_copy = QAction("Kopyala	Ctrl+C", self)
+            act_copy = QAction("Kopyala\tCtrl+C", self)
             act_copy.triggered.connect(self.viewer.copy_selected_text)
             menu.addAction(act_copy)
             menu.addSeparator()
+        clicked_link = self._link_at_pdf(self._widget_to_pdf(QPointF(pos)))
+        if clicked_link:
+            if clicked_link["kind"] == "uri":
+                act_open_link = QAction("Bağlantıyı Tarayıcıda Aç", self)
+                act_open_link.triggered.connect(lambda: self._activate_link(clicked_link))
+                menu.addAction(act_open_link)
+                act_copy_link = QAction("Bağlantı Adresini Kopyala", self)
+                act_copy_link.triggered.connect(lambda: QApplication.clipboard().setText(clicked_link["uri"]))
+                menu.addAction(act_copy_link)
+                menu.addSeparator()
+            elif clicked_link["kind"] == "goto":
+                act_goto = QAction(f"Sayfa {clicked_link['page'] + 1}'e Git", self)
+                act_goto.triggered.connect(lambda: self._activate_link(clicked_link))
+                menu.addAction(act_goto)
+                menu.addSeparator()
         act_sel_all = QAction("Sayfadaki Tüm Metni Seç	Ctrl+A", self)
         act_sel_all.triggered.connect(lambda: self.viewer.select_all_page_text(self.page_idx))
         menu.addAction(act_sel_all)
@@ -1779,6 +1895,7 @@ class PdfDocumentViewerTab(QWidget):
             lbl = self.page_widgets[idx][1]
             if isinstance(lbl, SelectablePdfPageLabel):
                 lbl._words_cache = None
+                lbl._links_cache = None
                 lbl.clear_selection()
         self.render_current_page()
 
@@ -1792,6 +1909,7 @@ class PdfDocumentViewerTab(QWidget):
             lbl = self.page_widgets[idx][1]
             if isinstance(lbl, SelectablePdfPageLabel):
                 lbl._words_cache = None
+                lbl._links_cache = None
                 lbl.clear_selection()
         self.render_current_page()
 
