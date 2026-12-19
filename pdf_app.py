@@ -5504,9 +5504,17 @@ class PdfEditorTab(QWidget):
         self.bg_pixmap_item.setZValue(0)
         self.scene.addItem(self.bg_pixmap_item)
 
-        self._update_bg_pixmap(page, view_scale=1.0)
-        self.canvas_view.resetTransform()
-        QTimer.singleShot(30, self._fit_to_width)
+        vw = self.canvas_view.viewport().width()
+        if vw > 50 and page_w > 0:
+            scale = (vw - 24) / page_w
+            self._update_bg_pixmap(page, view_scale=scale)
+            self.canvas_view.setTransform(QTransform.fromScale(scale, scale))
+            self.canvas_view.centerOn(page_w / 2.0, 0)
+            self.canvas_view.verticalScrollBar().setValue(0)
+        else:
+            self._update_bg_pixmap(page, view_scale=1.0)
+            self.canvas_view.resetTransform()
+            QTimer.singleShot(30, self._fit_to_width)
         if hasattr(self, "page_spin"):
             self.page_spin.blockSignals(True)
             self.page_spin.setRange(1, len(self.doc))
@@ -5866,12 +5874,13 @@ class PdfConverterTab(QWidget):
         fmt_lbl.setStyleSheet("font-weight: bold; color: #CCCCCC;")
         self.fmt_combo = QComboBox()
         self.fmt_combo.addItems([
-            "Microsoft Word Belgesi (.docx)",
+            "Word — Temiz Düzenlenebilir (.docx) [Önerilen]",
+            "Word — Sayfa Düzeni Korumalı (.docx) [pdf2docx]",
             "Microsoft Excel Tablosu (.xlsx)",
             "Resim Dosyaları (.png)",
             "Metin Belgesi (.txt)"
         ])
-        self.fmt_combo.setFixedWidth(240)
+        self.fmt_combo.setFixedWidth(340)
         fmt_layout.addWidget(fmt_lbl)
         fmt_layout.addWidget(self.fmt_combo)
         fmt_layout.addStretch()
@@ -5905,6 +5914,166 @@ class PdfConverterTab(QWidget):
             self.file_label.setText(f"{os.path.basename(fpath)}")
             self.file_label.setStyleSheet("color: #4CAF50; font-weight: bold;")
 
+    def _convert_to_clean_docx(self, pdf_path, save_path):
+        """High-quality offline PyMuPDF + python-docx converter: clean editable paragraphs, real tables, styles & images."""
+        from docx.shared import Pt, RGBColor, Inches
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+        doc = fitz.open(pdf_path)
+        try:
+            word_doc = docx.Document()
+            # Standard clean A4 margins
+            for sec in word_doc.sections:
+                sec.top_margin = Inches(0.75)
+                sec.bottom_margin = Inches(0.75)
+                sec.left_margin = Inches(0.75)
+                sec.right_margin = Inches(0.75)
+
+            # Estimate body font size across first 5 pages
+            all_sizes = []
+            for p_i in range(min(len(doc), 5)):
+                for b in doc[p_i].get_text("dict").get("blocks", []):
+                    if b.get("type") == 0:
+                        for l in b.get("lines", []):
+                            for s in l.get("spans", []):
+                                if s.get("text", "").strip():
+                                    all_sizes.append(round(float(s.get("size", 11.0)), 1))
+            body_size = sorted(all_sizes)[len(all_sizes) // 2] if all_sizes else 11.0
+
+            for page_idx, page in enumerate(doc):
+                if page_idx > 0:
+                    word_doc.add_page_break()
+
+                raw_txt = page.get_text()
+                has_pct, has_semi = detect_page_broken_cmap(raw_txt)
+
+                # 1. Detect real tables first so we don't duplicate table text as plain paragraphs
+                table_items = []
+                table_rects = []
+                try:
+                    tabs = page.find_tables()
+                    for tb in (tabs.tables if tabs else []):
+                        rows = tb.extract()
+                        if rows and any(any(cell and str(cell).strip() for cell in r) for r in rows):
+                            tb_rect = fitz.Rect(tb.bbox)
+                            table_rects.append(tb_rect)
+                            table_items.append((tb_rect.y0, "table", rows))
+                except Exception:
+                    pass
+
+                # 2. Collect text blocks (outside tables) and embedded images sorted by Y coordinate
+                elements = list(table_items)
+                page_dict = page.get_text("dict")
+                for b in page_dict.get("blocks", []):
+                    btype = b.get("type")
+                    brect = fitz.Rect(b["bbox"])
+                    if btype == 0:
+                        # Skip text blocks that fall inside detected tables
+                        if any(brect.intersects(tr) and (brect & tr).get_area() > brect.get_area() * 0.45 for tr in table_rects):
+                            continue
+                        elements.append((brect.y0, "text", b))
+                    elif btype == 1:
+                        img_bytes = b.get("image")
+                        if img_bytes and brect.width >= 36 and brect.height >= 36:
+                            elements.append((brect.y0, "image", (img_bytes, brect.width)))
+
+                elements.sort(key=lambda e: e[0])
+
+                for _, kind, payload in elements:
+                    if kind == "table":
+                        rows = payload
+                        n_cols = max(len(r) for r in rows)
+                        if n_cols <= 0:
+                            continue
+                        wtbl = word_doc.add_table(rows=len(rows), cols=n_cols)
+                        wtbl.style = "Table Grid"
+                        for r_i, row in enumerate(rows):
+                            for c_i in range(n_cols):
+                                val = row[c_i] if c_i < len(row) and row[c_i] is not None else ""
+                                val = repair_corrupted_pdf_text(str(val).strip(), has_pct, has_semi)
+                                cell = wtbl.cell(r_i, c_i)
+                                cell.text = val
+                                if r_i == 0:
+                                    for p in cell.paragraphs:
+                                        for run in p.runs:
+                                            run.bold = True
+                    elif kind == "image":
+                        img_bytes, w_pt = payload
+                        try:
+                            w_in = min(6.2, max(0.8, w_pt / 72.0))
+                            word_doc.add_picture(io.BytesIO(img_bytes), width=Inches(w_in))
+                        except Exception:
+                            pass
+                    elif kind == "text":
+                        b = payload
+                        lines = b.get("lines", [])
+                        if not lines:
+                            continue
+                        # Determine max font size in block to detect headings
+                        blk_sizes = [float(s.get("size", body_size)) for l in lines for s in l.get("spans", []) if s.get("text", "").strip()]
+                        max_sz = max(blk_sizes) if blk_sizes else body_size
+                        para = word_doc.add_paragraph()
+                        para.paragraph_format.space_before = Pt(6 if max_sz >= body_size * 1.2 else 2)
+                        para.paragraph_format.space_after = Pt(4)
+
+                        # Center alignment detection for standalone headings
+                        brect = fitz.Rect(b["bbox"])
+                        if page.rect.width > 0 and brect.width < page.rect.width * 0.75:
+                            center_diff = abs((brect.x0 + brect.x1) / 2.0 - page.rect.width / 2.0)
+                            if center_diff < page.rect.width * 0.08:
+                                para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+                        for l_idx, l in enumerate(lines):
+                            if l_idx > 0:
+                                para.add_run(" ")
+                            for s in l.get("spans", []):
+                                raw_s = s.get("text", "")
+                                if not raw_s:
+                                    continue
+                                txt = repair_corrupted_pdf_text(raw_s, has_pct, has_semi)
+                                run = para.add_run(txt)
+                                sz = float(s.get("size", body_size))
+                                run.font.size = Pt(max(7.0, min(36.0, sz)))
+                                flags = int(s.get("flags", 0))
+                                fname = str(s.get("font", "")).lower()
+                                run.bold = bool(flags & 16) or ("bold" in fname)
+                                run.italic = bool(flags & 2) or ("italic" in fname) or ("oblique" in fname)
+                                c = int(s.get("color", 0))
+                                r_c, g_c, b_c = (c >> 16) & 255, (c >> 8) & 255, c & 255
+                                if (r_c, g_c, b_c) != (0, 0, 0) and (r_c + g_c + b_c) < 720:
+                                    run.font.color.rgb = RGBColor(r_c, g_c, b_c)
+
+            word_doc.save(save_path)
+        finally:
+            doc.close()
+
+    def _repair_docx_turkish_text(self, docx_path, pdf_path):
+        """Post-process pdf2docx output to repair broken macOS/Turkish CMap glyphs if detected."""
+        if not PYTHON_DOCX_AVAILABLE:
+            return
+        try:
+            src = fitz.open(pdf_path)
+            sample = "\n".join(src[i].get_text() for i in range(min(len(src), 5)))
+            src.close()
+            has_pct, has_semi = detect_page_broken_cmap(sample)
+            if not has_pct and not has_semi:
+                return
+            wdoc = docx.Document(docx_path)
+            for p in wdoc.paragraphs:
+                for run in p.runs:
+                    if run.text:
+                        run.text = repair_corrupted_pdf_text(run.text, has_pct, has_semi)
+            for tbl in wdoc.tables:
+                for row in tbl.rows:
+                    for cell in row.cells:
+                        for p in cell.paragraphs:
+                            for run in p.runs:
+                                if run.text:
+                                    run.text = repair_corrupted_pdf_text(run.text, has_pct, has_semi)
+            wdoc.save(docx_path)
+        except Exception:
+            pass
+
     def convert_pdf(self):
         if not self.current_pdf_path or not os.path.exists(self.current_pdf_path):
             QMessageBox.warning(self, "Uyarı", "Lütfen önce dönüştürülecek bir PDF dosyası seçin.")
@@ -5918,7 +6087,19 @@ class PdfConverterTab(QWidget):
         QApplication.processEvents()
 
         try:
-            if fmt_idx == 0:  # Word (.docx)
+            if fmt_idx == 0:  # Word — Temiz Düzenlenebilir (.docx)
+                save_path, _ = QFileDialog.getSaveFileName(
+                    self, "Word Belgesi Kaydet", f"{fname_no_ext}.docx", "Microsoft Word (*.docx)"
+                )
+                if not save_path:
+                    self.progress_bar.setVisible(False)
+                    return
+
+                self.progress_bar.setValue(50)
+                QApplication.processEvents()
+                self._convert_to_clean_docx(self.current_pdf_path, save_path)
+
+            elif fmt_idx == 1:  # Word — Sayfa Düzeni Korumalı (.docx) [pdf2docx]
                 save_path, _ = QFileDialog.getSaveFileName(
                     self, "Word Belgesi Kaydet", f"{fname_no_ext}.docx", "Microsoft Word (*.docx)"
                 )
@@ -5931,18 +6112,19 @@ class PdfConverterTab(QWidget):
 
                 if PDF2DOCX_AVAILABLE:
                     cv = Pdf2DocxConverter(self.current_pdf_path)
-                    cv.convert(save_path)
+                    cv.convert(
+                        save_path,
+                        parse_lattice_table=True,
+                        parse_stream_table=True,
+                        delete_end_line_hyphen=True,
+                        line_separate_threshold=5,
+                    )
                     cv.close()
+                    self._repair_docx_turkish_text(save_path, self.current_pdf_path)
                 else:
-                    doc = fitz.open(self.current_pdf_path)
-                    word_doc = docx.Document()
-                    for page in doc:
-                        text = repair_corrupted_pdf_text(page.get_text())
-                        word_doc.add_paragraph(text)
-                    word_doc.save(save_path)
-                    doc.close()
+                    self._convert_to_clean_docx(self.current_pdf_path, save_path)
 
-            elif fmt_idx == 1:  # Excel (.xlsx)
+            elif fmt_idx == 2:  # Excel (.xlsx) — real tables into columns!
                 save_path, _ = QFileDialog.getSaveFileName(
                     self, "Excel Tablosu Kaydet", f"{fname_no_ext}.xlsx", "Microsoft Excel (*.xlsx)"
                 )
@@ -5955,23 +6137,40 @@ class PdfConverterTab(QWidget):
 
                 wb = openpyxl.Workbook()
                 ws = wb.active
-                ws.title = "PDF Metinleri"
+                ws.title = "PDF Verileri"
 
                 doc = fitz.open(self.current_pdf_path)
                 row_idx = 1
                 for page_num, page in enumerate(doc):
+                    raw_txt = page.get_text()
+                    has_pct, has_semi = detect_page_broken_cmap(raw_txt)
                     ws.cell(row=row_idx, column=1, value=f"--- Sayfa {page_num + 1} ---")
                     row_idx += 1
-                    text = page.get_text()
-                    for line in text.splitlines():
-                        if line.strip():
-                            ws.cell(row=row_idx, column=1, value=line.strip())
-                            row_idx += 1
+                    extracted_any_table = False
+                    try:
+                        tabs = page.find_tables()
+                        for tb in (tabs.tables if tabs else []):
+                            rows = tb.extract()
+                            if rows:
+                                extracted_any_table = True
+                                for r in rows:
+                                    for c_i, val in enumerate(r):
+                                        if val is not None and str(val).strip():
+                                            ws.cell(row=row_idx, column=c_i + 1, value=repair_corrupted_pdf_text(str(val).strip(), has_pct, has_semi))
+                                    row_idx += 1
+                                row_idx += 1
+                    except Exception:
+                        pass
+                    if not extracted_any_table:
+                        for line in raw_txt.splitlines():
+                            if line.strip():
+                                ws.cell(row=row_idx, column=1, value=repair_corrupted_pdf_text(line.strip(), has_pct, has_semi))
+                                row_idx += 1
 
                 wb.save(save_path)
                 doc.close()
 
-            elif fmt_idx == 2:  # Resim (.png)
+            elif fmt_idx == 3:  # Resim (.png)
                 out_dir = QFileDialog.getExistingDirectory(self, "Resimlerin Kaydedileceği Klasörü Seçin")
                 if not out_dir:
                     self.progress_bar.setVisible(False)
@@ -5987,7 +6186,7 @@ class PdfConverterTab(QWidget):
                 doc.close()
                 save_path = out_dir
 
-            elif fmt_idx == 3:  # Metin (.txt)
+            elif fmt_idx == 4:  # Metin (.txt)
                 save_path, _ = QFileDialog.getSaveFileName(
                     self, "Metin Dosyası Kaydet", f"{fname_no_ext}.txt", "Metin Dosyası (*.txt)"
                 )
@@ -5998,8 +6197,10 @@ class PdfConverterTab(QWidget):
                 doc = fitz.open(self.current_pdf_path)
                 with open(save_path, "w", encoding="utf-8") as f:
                     for page_idx, page in enumerate(doc):
+                        raw_txt = page.get_text()
+                        has_pct, has_semi = detect_page_broken_cmap(raw_txt)
                         f.write(f"--- Sayfa {page_idx + 1} ---\n")
-                        f.write(page.get_text() + "\n\n")
+                        f.write(repair_corrupted_pdf_text(raw_txt, has_pct, has_semi) + "\n\n")
                 doc.close()
 
             self.progress_bar.setValue(100)
