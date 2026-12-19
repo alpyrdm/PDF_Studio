@@ -2900,6 +2900,28 @@ class PdfDocumentViewerTab(QWidget):
         QTimer.singleShot(0, self.check_visibility)
 
 
+    def _on_page_spin_changed(self, val):
+        if not self.doc or val < 1 or val > len(self.doc):
+            return
+        target_idx = val - 1
+        if target_idx == self.current_page_idx:
+            return
+        self.go_to_page(target_idx)
+
+    def go_to_page(self, page_idx):
+        if not self.doc or not (0 <= page_idx < len(self.doc)):
+            return
+        if page_idx == self.current_page_idx:
+            return
+        if not self.prompt_save_if_modified():
+            self.page_spin.blockSignals(True)
+            self.page_spin.setValue(self.current_page_idx + 1)
+            self.page_spin.blockSignals(False)
+            return
+        self.current_page_idx = page_idx
+        self.is_modified = False
+        self.render_current_page()
+
     def prev_page(self, *args, to_bottom=False):
         curr = self.get_current_doc()
         if curr and curr.current_page_idx > 0:
@@ -4720,12 +4742,18 @@ class EditorCanvasView(QGraphicsView):
         super().wheelEvent(event)
         new_val = vsb.value()
         if delta != 0 and old_val == new_val:
-            if delta < 0 and vsb.value() >= vsb.maximum():
-                self.page_next_signal.emit()
-                event.accept()
-            elif delta > 0 and vsb.value() <= vsb.minimum():
-                self.page_prev_signal.emit()
-                event.accept()
+            import time as _time
+            now = _time.monotonic()
+            last_flip = getattr(self, "_last_wheel_page_flip", 0.0)
+            if now - last_flip >= 0.38:
+                if delta < 0 and vsb.value() >= vsb.maximum():
+                    self._last_wheel_page_flip = now
+                    self.page_next_signal.emit()
+                    event.accept()
+                elif delta > 0 and vsb.value() <= vsb.minimum():
+                    self._last_wheel_page_flip = now
+                    self.page_prev_signal.emit()
+                    event.accept()
 
 
 
@@ -5104,8 +5132,17 @@ class PdfEditorTab(QWidget):
         prev_btn.clicked.connect(self.prev_page)
         row1.addWidget(prev_btn)
 
-        self.page_lbl = QLabel("0 / 0")
-        self.page_lbl.setStyleSheet("font-weight: bold; color: #FFFFFF; padding: 0 6px;")
+        self.page_spin = QSpinBox()
+        self.page_spin.setRange(0, 0)
+        self.page_spin.setFixedWidth(62)
+        self.page_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.page_spin.setKeyboardTracking(False)
+        self.page_spin.setToolTip("Gitmek istediğiniz sayfa numarasını yazıp Enter'a basın (Ctrl+G)")
+        self.page_spin.valueChanged.connect(self._on_page_spin_changed)
+        row1.addWidget(self.page_spin)
+
+        self.page_lbl = QLabel("/ 0")
+        self.page_lbl.setStyleSheet("font-weight: bold; color: #CCCCCC; padding: 0 4px;")
         row1.addWidget(self.page_lbl)
 
         next_btn = QPushButton("Sonraki ")
@@ -5235,6 +5272,10 @@ class PdfEditorTab(QWidget):
         redo_shortcut2.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         redo_shortcut2.activated.connect(self.canvas_view.redo)
 
+        goto_shortcut = QShortcut(QKeySequence("Ctrl+G"), self)
+        goto_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        goto_shortcut.activated.connect(lambda: (self.page_spin.setFocus(), self.page_spin.selectAll()))
+
     def mark_as_modified(self):
         self.is_modified = True
         self.status_callback("Değişiklik yapıldı (Kaydedilmedi).")
@@ -5315,6 +5356,28 @@ class PdfEditorTab(QWidget):
             return
         self.open_pdf_by_path(fpath)
 
+    def _on_page_spin_changed(self, val):
+        if not self.doc or val < 1 or val > len(self.doc):
+            return
+        target_idx = val - 1
+        if target_idx == self.current_page_idx:
+            return
+        self.go_to_page(target_idx)
+
+    def go_to_page(self, page_idx):
+        if not self.doc or not (0 <= page_idx < len(self.doc)):
+            return
+        if page_idx == self.current_page_idx:
+            return
+        if not self.prompt_save_if_modified():
+            self.page_spin.blockSignals(True)
+            self.page_spin.setValue(self.current_page_idx + 1)
+            self.page_spin.blockSignals(False)
+            return
+        self.current_page_idx = page_idx
+        self.is_modified = False
+        self.render_current_page()
+
     def prev_page(self, *args, to_bottom=False):
         if self.doc and self.current_page_idx > 0:
             if not self.prompt_save_if_modified():
@@ -5348,8 +5411,13 @@ class PdfEditorTab(QWidget):
             self.scene.clear()
             self.canvas_view.undo_stack.clear()
             self.canvas_view.redo_stack.clear()
+            if hasattr(self, "page_spin"):
+                self.page_spin.blockSignals(True)
+                self.page_spin.setRange(0, 0)
+                self.page_spin.setValue(0)
+                self.page_spin.blockSignals(False)
             if hasattr(self, "page_lbl"):
-                self.page_lbl.setText("0 / 0")
+                self.page_lbl.setText("/ 0")
             return
         self.current_page_idx = 0
         self.is_modified = False
@@ -5439,7 +5507,12 @@ class PdfEditorTab(QWidget):
         self._update_bg_pixmap(page, view_scale=1.0)
         self.canvas_view.resetTransform()
         QTimer.singleShot(30, self._fit_to_width)
-        self.page_lbl.setText(f"Sayfa {self.current_page_idx + 1} / {len(self.doc)}")
+        if hasattr(self, "page_spin"):
+            self.page_spin.blockSignals(True)
+            self.page_spin.setRange(1, len(self.doc))
+            self.page_spin.setValue(self.current_page_idx + 1)
+            self.page_spin.blockSignals(False)
+        self.page_lbl.setText(f"/ {len(self.doc)}")
 
     def _refresh_bg_for_current_zoom(self):
         if self.doc and 0 <= self.current_page_idx < len(self.doc):
@@ -8053,6 +8126,14 @@ class MainWindow(QMainWindow):
         btn = self.btn_group.button(index)
         if btn:
             btn.setChecked(True)
+        # Auto-sync active page when switching to Doldur & İmzala for the same open document
+        if index == 4 and hasattr(self, "doc_viewer_tab") and hasattr(self, "editor_tab"):
+            curr = self.doc_viewer_tab.get_current_doc()
+            if (curr and self.editor_tab.doc and self.editor_tab.current_pdf_path
+                    and os.path.abspath(curr.fpath) == os.path.abspath(self.editor_tab.current_pdf_path)
+                    and not self.editor_tab.is_modified
+                    and curr.current_page_idx != self.editor_tab.current_page_idx):
+                self.editor_tab.go_to_page(curr.current_page_idx)
 
     def show_status(self, message):
         self.status_bar.showMessage(message, 5000)
