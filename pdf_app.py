@@ -437,53 +437,53 @@ QFrame#compactToolbar {
 QTabBar#docTabBar {
     background-color: transparent;
     border: none;
-    border-bottom: none;
     outline: none;
     qproperty-drawBase: 0;
 }
 QTabBar#docTabBar::tab {
-    background-color: #1E1E1E;
-    color: #888888;
-    border: none;
-    border-top: 2px solid transparent;
-    padding: 5px 2px 5px 14px;
-    margin-right: 2px;
-    margin-left: 0px;
+    background-color: #1D1D1D;
+    color: #9A9A9A;
+    border: 1px solid #282828;
+    border-radius: 6px;
+    padding: 5px 8px 5px 12px;
+    margin-right: 6px;
     font-size: 12px;
-    min-width: 150px;
-    max-width: 150px;
-    width: 150px;
+    min-width: 120px;
+    max-width: 220px;
+    height: 20px;
     outline: none;
 }
 QTabBar#docTabBar::tab:selected {
-    background-color: #2A2A2A;
+    background-color: #282828;
     color: #FFFFFF;
-    border: none;
-    border-top: 2px solid transparent;
-    font-weight: bold;
+    border: 1px solid #3A3A3A;
+    border-bottom: 2px solid #D32F2F;
+    font-weight: 600;
 }
-QTabBar#docTabBar::tab:hover {
-    background-color: #232323;
-    color: #DDDDDD;
-    border-top: 2px solid #D32F2F;
+QTabBar#docTabBar::tab:hover:!selected {
+    background-color: #242424;
+    color: #E0E0E0;
+    border-color: #363636;
 }
 
 /* Manual Close Button Inside Document Tab */
 QPushButton#tabCloseBtn {
-    background: transparent;
+    background-color: transparent;
     border: none;
-    border-radius: 4px;
-    color: #666666;
-    font-size: 14px;
-    padding: 0px;
+    border-radius: 9px;
+    color: #888888;
+    font-size: 13px;
+    font-weight: bold;
+    padding: 0px 0px 1px 0px;
+    margin-right: 4px;
     outline: none;
-    min-width: 16px;
-    max-width: 16px;
-    min-height: 16px;
-    max-height: 16px;
+    min-width: 18px;
+    max-width: 18px;
+    min-height: 18px;
+    max-height: 18px;
 }
 QPushButton#tabCloseBtn:hover {
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: rgba(211, 47, 47, 0.28);
     color: #FFFFFF;
 }
 
@@ -1654,6 +1654,7 @@ class PdfDocumentViewerTab(QWidget):
         self.doc_tab_bar.setObjectName("docTabBar")
         self.doc_tab_bar.setTabsClosable(False)   # We manage close buttons manually
         self.doc_tab_bar.setDrawBase(False)       # Removes the bottom line artifact
+        self.doc_tab_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.doc_tab_bar.setMovable(True)
         self.doc_tab_bar.setElideMode(Qt.TextElideMode.ElideRight)
         self.doc_tab_bar.setExpanding(False)
@@ -2020,7 +2021,7 @@ class PdfDocumentViewerTab(QWidget):
             # Close button: dynamically finds its own tab index so it works after reordering
             close_btn = QPushButton("×")
             close_btn.setObjectName("tabCloseBtn")
-            close_btn.setFixedSize(16, 16)
+            close_btn.setFixedSize(18, 18)
             close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
 
