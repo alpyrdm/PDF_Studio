@@ -1242,7 +1242,9 @@ class SelectablePdfPageLabel(QLabel):
         self.selected_text = ""
         self._words_cache = None
         self._links_cache = None
+        self._notes_cache = None
         self._hovered_link = None
+        self._hovered_note = None
         self._press_pos_widget = None
         self._panning = False
         self._pan_start_global = None
@@ -1328,6 +1330,115 @@ class SelectablePdfPageLabel(QLabel):
             if lk["rect"].adjusted(-1.5, -1.5, 1.5, 1.5).contains(pt):
                 return lk
         return None
+
+    def _get_sticky_notes(self):
+        if self._notes_cache is None:
+            page = self._get_page()
+            if not page:
+                return []
+            notes = []
+            try:
+                for annot in (page.annots(types=[fitz.PDF_ANNOT_TEXT]) or []):
+                    r = annot.rect
+                    info = annot.info or {}
+                    notes.append({
+                        "xref": annot.xref,
+                        "rect": QRectF(r.x0, r.y0, max(18.0, r.width), max(18.0, r.height)),
+                        "content": str(info.get("content", "") or ""),
+                        "author": str(info.get("title", "") or "Not"),
+                    })
+            except Exception:
+                pass
+            self._notes_cache = notes
+        return self._notes_cache
+
+    def _note_at_pdf(self, pt):
+        for n in self._get_sticky_notes():
+            if n["rect"].adjusted(-4.0, -4.0, 4.0, 4.0).contains(pt):
+                return n
+        return None
+
+    def _open_sticky_note_dialog(self, note=None, new_pt_pdf=None):
+        page = self._get_page()
+        if not page:
+            return
+        dlg = QDialog(self.window())
+        dlg.setWindowTitle("Yapışkan Not" if note else "Yeni Yapışkan Not Ekle")
+        dlg.setMinimumSize(380, 250)
+        dlg.setStyleSheet(FLAT_DARK_STYLE)
+        apply_dark_title_bar(dlg)
+
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        hdr = QLabel(f"📌 {note['author']} (Sayfa {self.page_idx + 1})" if note else f"📌 Yeni Yapışkan Not (Sayfa {self.page_idx + 1})")
+        hdr.setStyleSheet("font-size: 13px; font-weight: bold; color: #FFD54F;")
+        lay.addWidget(hdr)
+
+        txt_edit = QTextEdit()
+        txt_edit.setPlaceholderText("Notunuzu buraya yazın...")
+        if note:
+            txt_edit.setPlainText(note["content"])
+        lay.addWidget(txt_edit, stretch=1)
+
+        btn_row = QHBoxLayout()
+        deleted = {"flag": False}
+        if note:
+            btn_del = QPushButton("Notu Sil")
+            btn_del.setObjectName("neutralBtn")
+            def _do_del():
+                deleted["flag"] = True
+                dlg.accept()
+            btn_del.clicked.connect(_do_del)
+            btn_row.addWidget(btn_del)
+        btn_row.addStretch()
+
+        btn_cancel = QPushButton("İptal")
+        btn_cancel.setObjectName("neutralBtn")
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_row.addWidget(btn_cancel)
+
+        btn_save = QPushButton("Kaydet")
+        btn_save.setObjectName("primaryRedBtn")
+        btn_save.clicked.connect(dlg.accept)
+        btn_row.addWidget(btn_save)
+        lay.addLayout(btn_row)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        try:
+            if note:
+                target_annot = None
+                for a in (page.annots(types=[fitz.PDF_ANNOT_TEXT]) or []):
+                    if a.xref == note["xref"]:
+                        target_annot = a
+                        break
+                if target_annot is not None:
+                    if deleted["flag"]:
+                        page.delete_annot(target_annot)
+                        self.viewer.status_callback("Yapışkan not silindi (Değişikliği kaydetmek için Farklı Kaydet / Ctrl+S).")
+                    else:
+                        new_content = txt_edit.toPlainText().strip()
+                        target_annot.set_info(content=new_content)
+                        target_annot.update()
+                        self.viewer.status_callback("Yapışkan not güncellendi (Kaydetmek için Farklı Kaydet / Ctrl+S).")
+            elif new_pt_pdf is not None:
+                content = txt_edit.toPlainText().strip()
+                if not content:
+                    return
+                annot = page.add_text_annot(fitz.Point(new_pt_pdf.x(), new_pt_pdf.y()), content, icon="Note")
+                annot.set_info(title="PDF Stüdyosu", content=content)
+                annot.update()
+                self.viewer.status_callback("Yapışkan not eklendi (Kaydetmek için Farklı Kaydet / Ctrl+S).")
+            self._notes_cache = None
+            curr = self.viewer.get_current_doc()
+            if curr:
+                self.viewer.load_page_pixmap(self.page_idx, self, curr)
+            self.update()
+        except Exception as e:
+            QMessageBox.critical(self.window(), "Not Hatası", f"Yapışkan not işlenemedi:\n{str(e)}")
 
     def _activate_link(self, link):
         if not link:
@@ -1463,12 +1574,18 @@ class SelectablePdfPageLabel(QLabel):
                 self._update_selection_from_points(self._sel_start_pdf, self._sel_end_pdf)
             event.accept()
             return
-        # Hover detection over clickable PDF links
+        # Hover detection over sticky notes and clickable PDF links
         pt_pdf = self._widget_to_pdf(event.position())
-        lk = self._link_at_pdf(pt_pdf)
-        if lk is not self._hovered_link:
+        nt = self._note_at_pdf(pt_pdf)
+        lk = None if nt else self._link_at_pdf(pt_pdf)
+        if nt is not self._hovered_note or lk is not self._hovered_link:
+            self._hovered_note = nt
             self._hovered_link = lk
-            if lk:
+            if nt:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+                preview = nt["content"][:180] + ("..." if len(nt["content"]) > 180 else "")
+                self.setToolTip(f"📌 {nt['author']}: {preview}" if preview else "📌 Yapışkan Not (Açmak için tıklayın)")
+            elif lk:
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
                 if lk["kind"] == "uri":
                     self.setToolTip(lk["uri"])
@@ -1477,15 +1594,16 @@ class SelectablePdfPageLabel(QLabel):
             else:
                 self.setCursor(Qt.CursorShape.OpenHandCursor if getattr(self.viewer, "pan_mode", False) else Qt.CursorShape.IBeamCursor)
                 self.setToolTip("")
-        elif not lk:
+        elif not nt and not lk:
             desired = Qt.CursorShape.OpenHandCursor if getattr(self.viewer, "pan_mode", False) else Qt.CursorShape.IBeamCursor
             if self.cursor().shape() != desired:
                 self.setCursor(desired)
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event):
-        if self._hovered_link is not None:
+        if self._hovered_link is not None or self._hovered_note is not None:
             self._hovered_link = None
+            self._hovered_note = None
             self.setCursor(Qt.CursorShape.OpenHandCursor if getattr(self.viewer, "pan_mode", False) else Qt.CursorShape.IBeamCursor)
             self.setToolTip("")
         super().leaveEvent(event)
@@ -1504,9 +1622,14 @@ class SelectablePdfPageLabel(QLabel):
                 drag_dist = (event.position() - self._press_pos_widget).manhattanLength()
             self._press_pos_widget = None
             if drag_dist < 5.0 and not self.selected_text:
-                lk = self._link_at_pdf(self._widget_to_pdf(event.position()))
-                if lk:
-                    self._activate_link(lk)
+                pt_pdf = self._widget_to_pdf(event.position())
+                nt = self._note_at_pdf(pt_pdf)
+                if nt:
+                    self._open_sticky_note_dialog(note=nt)
+                else:
+                    lk = self._link_at_pdf(pt_pdf)
+                    if lk:
+                        self._activate_link(lk)
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -1539,7 +1662,20 @@ class SelectablePdfPageLabel(QLabel):
             act_copy.triggered.connect(self.viewer.copy_selected_text)
             menu.addAction(act_copy)
             menu.addSeparator()
-        clicked_link = self._link_at_pdf(self._widget_to_pdf(QPointF(pos)))
+        pt_pdf_ctx = self._widget_to_pdf(QPointF(pos))
+        clicked_note = self._note_at_pdf(pt_pdf_ctx)
+        if clicked_note:
+            act_edit_note = QAction("📌 Yapışkan Notu Aç / Düzenle...", self)
+            act_edit_note.triggered.connect(lambda: self._open_sticky_note_dialog(note=clicked_note))
+            menu.addAction(act_edit_note)
+            menu.addSeparator()
+        else:
+            act_add_note = QAction("📌 Buraya Yapışkan Not Ekle...", self)
+            act_add_note.triggered.connect(lambda: self._open_sticky_note_dialog(new_pt_pdf=pt_pdf_ctx))
+            menu.addAction(act_add_note)
+            menu.addSeparator()
+
+        clicked_link = self._link_at_pdf(pt_pdf_ctx)
         if clicked_link:
             if clicked_link["kind"] == "uri":
                 act_open_link = QAction("Bağlantıyı Tarayıcıda Aç", self)
@@ -1570,7 +1706,8 @@ class SelectablePdfPageLabel(QLabel):
         search_matches = getattr(self.viewer, "search_results", [])
         active_search_idx = getattr(self.viewer, "current_search_idx", -1)
         has_search_here = any(p_i == self.page_idx for p_i, _ in search_matches)
-        if not self.selected_rects_pdf and not has_search_here:
+        notes_here = self._get_sticky_notes()
+        if not self.selected_rects_pdf and not has_search_here and not notes_here:
             return
         sx = self.width() / page.rect.width
         sy = self.height() / page.rect.height
@@ -1592,6 +1729,22 @@ class SelectablePdfPageLabel(QLabel):
             painter.setBrush(QColor(0, 120, 215, 85))
             for r in self.selected_rects_pdf:
                 painter.drawRect(QRectF(r.left() * sx, r.top() * sy, r.width() * sx, r.height() * sy))
+        if notes_here:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for n in notes_here:
+                nr = n["rect"]
+                bx = nr.left() * sx
+                by = nr.top() * sy
+                bw = max(20.0, min(26.0, nr.width() * sx))
+                bh = max(20.0, min(26.0, nr.height() * sy))
+                box = QRectF(bx, by, bw, bh)
+                painter.setPen(QPen(QColor(180, 120, 0, 235), 1.4))
+                painter.setBrush(QColor(255, 213, 79, 235))
+                painter.drawRoundedRect(box, 4.0, 4.0)
+                painter.setPen(QPen(QColor(95, 65, 0, 210), 1.3))
+                painter.drawLine(QPointF(bx + 4.5, by + bh * 0.36), QPointF(bx + bw - 4.5, by + bh * 0.36))
+                painter.drawLine(QPointF(bx + 4.5, by + bh * 0.56), QPointF(bx + bw - 4.5, by + bh * 0.56))
+                painter.drawLine(QPointF(bx + 4.5, by + bh * 0.76), QPointF(bx + bw - 7.5, by + bh * 0.76))
         painter.end()
 
 class PdfDocumentViewerTab(QWidget):
@@ -1770,6 +1923,12 @@ class PdfDocumentViewerTab(QWidget):
         self.act_single_page.triggered.connect(self.set_single_page_mode)
         self.view_mode_group.addAction(self.act_single_page)
         view_menu.addAction(self.act_single_page)
+
+        self.act_two_page = QAction("📖 Yan Yana İki Sayfa (Kitap)", self)
+        self.act_two_page.setCheckable(True)
+        self.act_two_page.triggered.connect(self.set_two_page_mode)
+        self.view_mode_group.addAction(self.act_two_page)
+        view_menu.addAction(self.act_two_page)
         
         view_menu.addSeparator()
         
@@ -1861,13 +2020,15 @@ class PdfDocumentViewerTab(QWidget):
         self.pages_container = QWidget()
         self.pages_container.setStyleSheet("background-color: transparent;")
         
-        self.pages_layout = QVBoxLayout(self.pages_container)
+        self.pages_layout = QGridLayout(self.pages_container)
         self.pages_layout.setContentsMargins(0, 0, 0, 0)
-        self.pages_layout.setSpacing(20)
+        self.pages_layout.setHorizontalSpacing(18)
+        self.pages_layout.setVerticalSpacing(20)
         self.pages_layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         
         self.page_widgets = [] # List of tuples: (frame, label)
         self.continuous_mode = True
+        self.two_page_mode = False
 
         # Clean Dark Empty State Widget (Frameless - No Dotted Focus Outlines)
         self.empty_state_card = QFrame()
@@ -2222,6 +2383,7 @@ class PdfDocumentViewerTab(QWidget):
             if isinstance(lbl, SelectablePdfPageLabel):
                 lbl._words_cache = None
                 lbl._links_cache = None
+                lbl._notes_cache = None
                 lbl.clear_selection()
         self.render_current_page()
 
@@ -2236,6 +2398,7 @@ class PdfDocumentViewerTab(QWidget):
             if isinstance(lbl, SelectablePdfPageLabel):
                 lbl._words_cache = None
                 lbl._links_cache = None
+                lbl._notes_cache = None
                 lbl.clear_selection()
         self.render_current_page()
 
@@ -2424,7 +2587,10 @@ class PdfDocumentViewerTab(QWidget):
             lbl = SelectablePdfPageLabel(i, self)
             layout.addWidget(lbl)
             
-            self.pages_layout.addWidget(frame)
+            if self.two_page_mode:
+                self.pages_layout.addWidget(frame, i // 2, i % 2, alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+            else:
+                self.pages_layout.addWidget(frame, i, 0, alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
             self.page_widgets.append((frame, lbl))
             
         self.render_current_page()
@@ -2435,11 +2601,19 @@ class PdfDocumentViewerTab(QWidget):
     def apply_view_mode(self):
         curr = self.get_current_doc()
         if not curr: return
+        # Re-place frames in grid for 1-column vs 2-column (book) layout
+        for frame, _ in self.page_widgets:
+            self.pages_layout.removeWidget(frame)
         for i, (frame, lbl) in enumerate(self.page_widgets):
-            if self.continuous_mode:
+            if self.two_page_mode:
+                self.pages_layout.addWidget(frame, i // 2, i % 2, alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
                 frame.setVisible(True)
             else:
-                frame.setVisible(i == curr.current_page_idx)
+                self.pages_layout.addWidget(frame, i, 0, alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+                if self.continuous_mode:
+                    frame.setVisible(True)
+                else:
+                    frame.setVisible(i == curr.current_page_idx)
         self.pages_layout.invalidate()
         self.pages_layout.activate()
         self.pages_container.updateGeometry()
@@ -2450,8 +2624,9 @@ class PdfDocumentViewerTab(QWidget):
 
     def set_continuous_mode(self):
         self.continuous_mode = True
+        self.two_page_mode = False
         self.act_scroll_jump.setEnabled(False)
-        self.apply_view_mode()
+        self.render_current_page()
         curr = self.get_current_doc()
         def _sync_after_layout():
             self.pages_layout.activate()
@@ -2464,10 +2639,29 @@ class PdfDocumentViewerTab(QWidget):
             self.check_visibility()
         QTimer.singleShot(25, _sync_after_layout)
 
+    def set_two_page_mode(self):
+        self.continuous_mode = True
+        self.two_page_mode = True
+        self.act_scroll_jump.setEnabled(False)
+        self.render_current_page()
+        curr = self.get_current_doc()
+        def _sync_after_layout():
+            self.pages_layout.activate()
+            self.pages_container.adjustSize()
+            if self.scroll_area.widget():
+                self.scroll_area.widget().adjustSize()
+            if curr and 0 <= curr.current_page_idx < len(self.page_widgets):
+                target_frame = self.page_widgets[curr.current_page_idx][0]
+                self.scroll_area.verticalScrollBar().setValue(target_frame.geometry().top())
+            self.check_visibility()
+        QTimer.singleShot(25, _sync_after_layout)
+        self.status_callback("Yan Yana İki Sayfa (Kitap) görünümü aktif.")
+
     def set_single_page_mode(self):
         self.continuous_mode = False
+        self.two_page_mode = False
         self.act_scroll_jump.setEnabled(True)
-        self.apply_view_mode()
+        self.render_current_page()
         self.scroll_area.verticalScrollBar().setValue(0)
         QTimer.singleShot(20, self.check_visibility)
         
@@ -2569,10 +2763,16 @@ class PdfDocumentViewerTab(QWidget):
         ref_page = curr.doc[curr.current_page_idx]
 
         if curr.zoom_mode == "fit_width":
-            avail_w = max(200, self.scroll_area.viewport().width() - 40)
+            if self.two_page_mode:
+                avail_w = max(180, (self.scroll_area.viewport().width() - 68) / 2.0)
+            else:
+                avail_w = max(200, self.scroll_area.viewport().width() - 40)
             curr.zoom_factor = avail_w / (ref_page.rect.width * pt_to_px)
         elif curr.zoom_mode == "fit_page":
-            avail_w = max(200, self.scroll_area.viewport().width() - 40)
+            if self.two_page_mode:
+                avail_w = max(180, (self.scroll_area.viewport().width() - 68) / 2.0)
+            else:
+                avail_w = max(200, self.scroll_area.viewport().width() - 40)
             avail_h = max(200, self.scroll_area.viewport().height() - 40)
             curr.zoom_factor = min(avail_w / (ref_page.rect.width * pt_to_px), avail_h / (ref_page.rect.height * pt_to_px))
         elif curr.zoom_mode == "actual_size":
