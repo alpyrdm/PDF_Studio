@@ -11,7 +11,7 @@ a = Analysis(
     ],
     hiddenimports=[
         'pypdf', 'fitz', 'PIL', 'PIL.Image', 'PIL.ImageOps',
-        'PyQt6.QtPrintSupport', 'PyQt6.QtNetwork', 'docx', 'openpyxl', 'pdf2docx', 'register_pdf_app'
+        'PyQt6.QtPrintSupport', 'PyQt6.QtNetwork', 'PyQt6.QtSvg', 'docx', 'openpyxl', 'pdf2docx', 'register_pdf_app'
     ],
     hookspath=[],
     hooksconfig={},

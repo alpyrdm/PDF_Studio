@@ -58,6 +58,77 @@ try:
     QT_NETWORK_AVAILABLE = True
 except ImportError:
     QT_NETWORK_AVAILABLE = False
+try:
+    from PyQt6.QtSvg import QSvgRenderer
+    QT_SVG_AVAILABLE = True
+except ImportError:
+    QT_SVG_AVAILABLE = False
+
+# Crisp Monochrome Vector SVG Icon Library (Lucide-style, 24x24 viewBox, High-DPI rendered)
+_SVG_PATHS = {
+    "home": '<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/>',
+    "file-text": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>',
+    "layers": '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/>',
+    "grid": '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    "pen": '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    "scan": '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="9" y1="16" x2="15" y2="16"/>',
+    "repeat": '<polyline points="17 2 21 6 17 10"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 22 3 18 7 14"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+    "minimize": '<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>',
+    "shield": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    "wrench": '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    "folder": '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+    "panel": '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>',
+    "chev-left": '<polyline points="15 18 9 12 15 6"/>',
+    "chev-right": '<polyline points="9 18 15 12 9 6"/>',
+    "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
+    "plus": '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    "hand": '<path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+    "eye": '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+    "printer": '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+    "save": '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>',
+    "undo": '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+    "redo": '<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/>',
+    "pointer": '<path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/>',
+    "type": '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/>',
+    "highlight": '<path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
+    "eraser": '<path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.4 2.8c.8-.8 2-.8 2.8 0l5 5c.8.8.8 2 0 2.8L11 20"/>',
+    "palette": '<circle cx="13.5" cy="6.5" r="1.2"/><circle cx="17.5" cy="10.5" r="1.2"/><circle cx="8.5" cy="7.5" r="1.2"/><circle cx="6.5" cy="12.5" r="1.2"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z"/>',
+}
+_SVG_ICON_CACHE = {}
+
+
+def make_svg_icon(name, color="#CCCCCC", active_color=None, size=16):
+    key = (name, color, active_color, size)
+    if key in _SVG_ICON_CACHE:
+        return _SVG_ICON_CACHE[key]
+    if not QT_SVG_AVAILABLE or name not in _SVG_PATHS:
+        return QIcon()
+
+    def _render_pix(stroke_col):
+        svg_str = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{size*2}" height="{size*2}" '
+            f'viewBox="0 0 24 24" fill="none" stroke="{stroke_col}" stroke-width="1.9" '
+            f'stroke-linecap="round" stroke-linejoin="round">{_SVG_PATHS[name]}</svg>'
+        )
+        renderer = QSvgRenderer(svg_str.encode("utf-8"))
+        pix = QPixmap(size * 2, size * 2)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        renderer.render(p)
+        p.end()
+        pix.setDevicePixelRatio(2.0)
+        return pix
+
+    icon = QIcon()
+    normal_pix = _render_pix(color)
+    icon.addPixmap(normal_pix, QIcon.Mode.Normal, QIcon.State.Off)
+    if active_color:
+        act_pix = _render_pix(active_color)
+        icon.addPixmap(act_pix, QIcon.Mode.Normal, QIcon.State.On)
+        icon.addPixmap(act_pix, QIcon.Mode.Active, QIcon.State.On)
+    _SVG_ICON_CACHE[key] = icon
+    return icon
 
 # Application Base Directories and Asset Paths
 if getattr(sys, 'frozen', False):
@@ -1797,8 +1868,10 @@ class PdfDocumentViewerTab(QWidget):
         toggle_sidebar_btn.clicked.connect(self.toggle_sidebar_signal.emit)
         tab_row.addWidget(toggle_sidebar_btn)
 
-        open_btn = QPushButton("Aç")
+        open_btn = QPushButton(" Aç")
         open_btn.setObjectName("sleekOpenBtn")
+        open_btn.setIcon(make_svg_icon("folder", "#FFFFFF", size=14))
+        open_btn.setIconSize(QSize(14, 14))
         open_btn.setToolTip("PDF Dosyası Aç (Ctrl+O)")
         open_btn.clicked.connect(self.open_pdf)
         tab_row.addWidget(open_btn)
@@ -1827,8 +1900,10 @@ class PdfDocumentViewerTab(QWidget):
         tb_layout.setContentsMargins(8, 4, 8, 4)
         tb_layout.setSpacing(6)
 
-        self.nav_panel_btn = QPushButton("☰ Panel")
+        self.nav_panel_btn = QPushButton(" Panel")
         self.nav_panel_btn.setObjectName("neutralBtn")
+        self.nav_panel_btn.setIcon(make_svg_icon("panel", "#D4D4D4", "#FFFFFF", size=14))
+        self.nav_panel_btn.setIconSize(QSize(14, 14))
         self.nav_panel_btn.setCheckable(True)
         self.nav_panel_btn.setToolTip("İçindekiler ve Sayfa Önizleme Panelini Aç / Kapat (F4)")
         self.nav_panel_btn.clicked.connect(self.toggle_nav_drawer)
@@ -1837,9 +1912,11 @@ class PdfDocumentViewerTab(QWidget):
         tb_layout.addStretch()
 
         # Navigation & Zoom Controls
-        prev_btn = QPushButton("◀")
+        prev_btn = QPushButton()
         prev_btn.setObjectName("neutralBtn")
-        prev_btn.setFixedWidth(26)
+        prev_btn.setIcon(make_svg_icon("chev-left", "#E0E0E0", size=14))
+        prev_btn.setIconSize(QSize(14, 14))
+        prev_btn.setFixedWidth(28)
         prev_btn.setToolTip("Önceki Sayfa")
         prev_btn.clicked.connect(self.prev_page)
         tb_layout.addWidget(prev_btn)
@@ -1849,18 +1926,22 @@ class PdfDocumentViewerTab(QWidget):
         self.page_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         tb_layout.addWidget(self.page_lbl)
 
-        next_btn = QPushButton("▶")
+        next_btn = QPushButton()
         next_btn.setObjectName("neutralBtn")
-        next_btn.setFixedWidth(26)
+        next_btn.setIcon(make_svg_icon("chev-right", "#E0E0E0", size=14))
+        next_btn.setIconSize(QSize(14, 14))
+        next_btn.setFixedWidth(28)
         next_btn.setToolTip("Sonraki Sayfa")
         next_btn.clicked.connect(self.next_page)
         tb_layout.addWidget(next_btn)
 
         tb_layout.addSpacing(8)
 
-        zoom_out_btn = QPushButton("-")
+        zoom_out_btn = QPushButton()
         zoom_out_btn.setObjectName("neutralBtn")
-        zoom_out_btn.setFixedWidth(26)
+        zoom_out_btn.setIcon(make_svg_icon("minus", "#E0E0E0", size=13))
+        zoom_out_btn.setIconSize(QSize(13, 13))
+        zoom_out_btn.setFixedWidth(28)
         zoom_out_btn.setToolTip("Uzaklaştır (Ctrl + -)")
         zoom_out_btn.clicked.connect(self.zoom_out)
         tb_layout.addWidget(zoom_out_btn)
@@ -1887,24 +1968,29 @@ class PdfDocumentViewerTab(QWidget):
         self.zoom_combo.lineEdit().returnPressed.connect(self.on_zoom_custom_entered)
         tb_layout.addWidget(self.zoom_combo)
 
-        zoom_in_btn = QPushButton("+")
+        zoom_in_btn = QPushButton()
         zoom_in_btn.setObjectName("neutralBtn")
-        zoom_in_btn.setFixedWidth(24)
+        zoom_in_btn.setIcon(make_svg_icon("plus", "#E0E0E0", size=13))
+        zoom_in_btn.setIconSize(QSize(13, 13))
+        zoom_in_btn.setFixedWidth(28)
         zoom_in_btn.setToolTip("Yakınlaştır (Ctrl + +)")
         zoom_in_btn.clicked.connect(self.zoom_in)
         tb_layout.addWidget(zoom_in_btn)
 
         self.pan_mode = False
-        self.pan_btn = QPushButton("El")
+        self.pan_btn = QPushButton(" El")
         self.pan_btn.setObjectName("neutralBtn")
+        self.pan_btn.setIcon(make_svg_icon("hand", "#D4D4D4", "#FFFFFF", size=14))
+        self.pan_btn.setIconSize(QSize(14, 14))
         self.pan_btn.setCheckable(True)
-        self.pan_btn.setFixedWidth(34)
-        self.pan_btn.setToolTip("El Aracı (Sayfayı Sürükle) — Orta fare tuşuyla her zaman sürükleyebilirsiniz")
+        self.pan_btn.setToolTip("El Aracı (Sol tıkla sayfayı sürükle) — Orta tuş: Otomatik Kaydırma")
         self.pan_btn.toggled.connect(self.toggle_pan_mode)
         tb_layout.addWidget(self.pan_btn)
 
-        view_btn = QPushButton("Görünüm ▾")
+        view_btn = QPushButton(" Görünüm ▾")
         view_btn.setObjectName("neutralBtn")
+        view_btn.setIcon(make_svg_icon("eye", "#D4D4D4", size=14))
+        view_btn.setIconSize(QSize(14, 14))
         
         view_menu = QMenu(self)
         
@@ -1993,14 +2079,18 @@ class PdfDocumentViewerTab(QWidget):
 
         tb_layout.addStretch()
 
-        print_btn = QPushButton("Yazdır")
+        print_btn = QPushButton(" Yazdır")
         print_btn.setObjectName("neutralBtn")
+        print_btn.setIcon(make_svg_icon("printer", "#D4D4D4", size=14))
+        print_btn.setIconSize(QSize(14, 14))
         print_btn.setToolTip("Belgeyi Yazdır (Ctrl+P)")
         print_btn.clicked.connect(self.print_document)
         tb_layout.addWidget(print_btn)
 
-        save_btn = QPushButton("Farklı Kaydet")
+        save_btn = QPushButton(" Farklı Kaydet")
         save_btn.setObjectName("neutralBtn")
+        save_btn.setIcon(make_svg_icon("save", "#D4D4D4", size=14))
+        save_btn.setIconSize(QSize(14, 14))
         save_btn.setToolTip("Farklı Kaydet (Ctrl+S)")
         save_btn.clicked.connect(self.save_as)
         tb_layout.addWidget(save_btn)
@@ -4984,25 +5074,33 @@ class PdfEditorTab(QWidget):
         row1 = QHBoxLayout()
         row1.setSpacing(6)
 
-        open_btn = QPushButton("PDF Aç")
+        open_btn = QPushButton(" PDF Aç")
         open_btn.setObjectName("primaryRedBtn")
+        open_btn.setIcon(make_svg_icon("folder", "#FFFFFF", size=14))
+        open_btn.setIconSize(QSize(14, 14))
         open_btn.clicked.connect(self.open_pdf)
         row1.addWidget(open_btn)
 
-        self.btn_undo = QPushButton("↶ Geri Al")
+        self.btn_undo = QPushButton(" Geri Al")
         self.btn_undo.setObjectName("neutralBtn")
+        self.btn_undo.setIcon(make_svg_icon("undo", "#D4D4D4", size=14))
+        self.btn_undo.setIconSize(QSize(14, 14))
         self.btn_undo.setToolTip("Son işlemi geri al (Ctrl+Z)")
         row1.addWidget(self.btn_undo)
 
-        self.btn_redo = QPushButton("↷ İleri Al")
+        self.btn_redo = QPushButton(" İleri Al")
         self.btn_redo.setObjectName("neutralBtn")
+        self.btn_redo.setIcon(make_svg_icon("redo", "#D4D4D4", size=14))
+        self.btn_redo.setIconSize(QSize(14, 14))
         self.btn_redo.setToolTip("Geri alınan işlemi yinele (Ctrl+Y)")
         row1.addWidget(self.btn_redo)
 
         row1.addStretch()
 
-        prev_btn = QPushButton("◀ Önceki")
+        prev_btn = QPushButton(" Önceki")
         prev_btn.setObjectName("neutralBtn")
+        prev_btn.setIcon(make_svg_icon("chev-left", "#D4D4D4", size=13))
+        prev_btn.setIconSize(QSize(13, 13))
         prev_btn.clicked.connect(self.prev_page)
         row1.addWidget(prev_btn)
 
@@ -5010,15 +5108,20 @@ class PdfEditorTab(QWidget):
         self.page_lbl.setStyleSheet("font-weight: bold; color: #FFFFFF; padding: 0 6px;")
         row1.addWidget(self.page_lbl)
 
-        next_btn = QPushButton("Sonraki ▶")
+        next_btn = QPushButton("Sonraki ")
         next_btn.setObjectName("neutralBtn")
+        next_btn.setIcon(make_svg_icon("chev-right", "#D4D4D4", size=13))
+        next_btn.setIconSize(QSize(13, 13))
+        next_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         next_btn.clicked.connect(self.next_page)
         row1.addWidget(next_btn)
 
         row1.addStretch()
 
-        save_btn = QPushButton("PDF'i Kaydet")
+        save_btn = QPushButton(" PDF'i Kaydet")
         save_btn.setObjectName("primaryRedBtn")
+        save_btn.setIcon(make_svg_icon("save", "#FFFFFF", size=14))
+        save_btn.setIconSize(QSize(14, 14))
         save_btn.clicked.connect(self.save_edited_pdf)
         row1.addWidget(save_btn)
         tb_vbox.addLayout(row1)
@@ -5027,31 +5130,41 @@ class PdfEditorTab(QWidget):
         row2 = QHBoxLayout()
         row2.setSpacing(5)
 
-        self.btn_select = QPushButton("Seç / Taşı")
+        self.btn_select = QPushButton(" Seç / Taşı")
         self.btn_select.setObjectName("neutralBtn")
+        self.btn_select.setIcon(make_svg_icon("pointer", "#D4D4D4", size=14))
+        self.btn_select.setIconSize(QSize(14, 14))
         self.btn_select.setToolTip("Öğeleri taşıyın, çift tıklayıp düzenleyin veya Delete ile silin")
         self.btn_select.clicked.connect(lambda: self.set_tool("select"))
         row2.addWidget(self.btn_select)
 
-        self.btn_edit_txt = QPushButton("Metni Değiştir")
+        self.btn_edit_txt = QPushButton(" Metni Değiştir")
         self.btn_edit_txt.setObjectName("neutralBtn")
+        self.btn_edit_txt.setIcon(make_svg_icon("type", "#D4D4D4", size=14))
+        self.btn_edit_txt.setIconSize(QSize(14, 14))
         self.btn_edit_txt.setToolTip("Mevcut yazıya tıklayın veya (taranmış PDF'te) hücreyi sürükleyerek seçip değiştirin")
         self.btn_edit_txt.clicked.connect(lambda: self.set_tool("edit_text"))
         row2.addWidget(self.btn_edit_txt)
 
-        self.btn_txt = QPushButton("Metin Ekle")
+        self.btn_txt = QPushButton(" Metin Ekle")
         self.btn_txt.setObjectName("neutralBtn")
+        self.btn_txt.setIcon(make_svg_icon("plus", "#D4D4D4", size=14))
+        self.btn_txt.setIconSize(QSize(14, 14))
         self.btn_txt.setToolTip("Sayfada herhangi bir yere yeni metin ekleyin")
         self.btn_txt.clicked.connect(lambda: self.set_tool("text"))
         row2.addWidget(self.btn_txt)
 
-        self.btn_pen = QPushButton("Kalem")
+        self.btn_pen = QPushButton(" Kalem")
         self.btn_pen.setObjectName("neutralBtn")
+        self.btn_pen.setIcon(make_svg_icon("pen", "#D4D4D4", size=14))
+        self.btn_pen.setIconSize(QSize(14, 14))
         self.btn_pen.clicked.connect(lambda: self.set_tool("pen"))
         row2.addWidget(self.btn_pen)
 
-        self.btn_hl = QPushButton("Vurgula")
+        self.btn_hl = QPushButton(" Vurgula")
         self.btn_hl.setObjectName("neutralBtn")
+        self.btn_hl.setIcon(make_svg_icon("highlight", "#D4D4D4", size=14))
+        self.btn_hl.setIconSize(QSize(14, 14))
         self.btn_hl.clicked.connect(lambda: self.set_tool("highlight"))
         row2.addWidget(self.btn_hl)
 
@@ -5074,13 +5187,17 @@ class PdfEditorTab(QWidget):
         self.btn_form.clicked.connect(self.open_acroform_filler)
         row2.addWidget(self.btn_form)
 
-        self.btn_white = QPushButton("Beyazlat")
+        self.btn_white = QPushButton(" Beyazlat")
         self.btn_white.setObjectName("neutralBtn")
+        self.btn_white.setIcon(make_svg_icon("eraser", "#D4D4D4", size=14))
+        self.btn_white.setIconSize(QSize(14, 14))
         self.btn_white.clicked.connect(lambda: self.set_tool("whiteout"))
         row2.addWidget(self.btn_white)
 
-        self.color_btn = QPushButton("Renk")
+        self.color_btn = QPushButton(" Renk")
         self.color_btn.setObjectName("neutralBtn")
+        self.color_btn.setIcon(make_svg_icon("palette", "#D4D4D4", size=14))
+        self.color_btn.setIconSize(QSize(14, 14))
         self.color_btn.setStyleSheet("border-left: 4px solid #D32F2F; padding-left: 8px;")
         self.color_btn.setToolTip("Kalem ve metin rengini seç")
         self.color_btn.clicked.connect(self.choose_color)
@@ -7725,84 +7842,38 @@ class MainWindow(QMainWindow):
         search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         search_shortcut.activated.connect(self.focus_search)
 
+        def _add_sb_btn(label, icon_name, tab_id, checked=False):
+            b = QPushButton(f"  {label}")
+            b.setObjectName("sidebarNavBtn")
+            b.setIcon(make_svg_icon(icon_name, "#8E8E8E", "#EF5350", size=15))
+            b.setIconSize(QSize(15, 15))
+            b.setCheckable(True)
+            if checked:
+                b.setChecked(True)
+            b.clicked.connect(lambda _, idx=tab_id: self.switch_tab(idx))
+            self.btn_group.addButton(b, tab_id)
+            sb_layout.addWidget(b)
+            return b
+
         header1 = QLabel("DOSYALAR")
         header1.setObjectName("sidebarHeader")
         sb_layout.addWidget(header1)
 
-        btn_recent = QPushButton("Ana Sayfa")
-        btn_recent.setObjectName("sidebarNavBtn")
-        btn_recent.setCheckable(True)
-        btn_recent.setChecked(True)
-        btn_recent.clicked.connect(lambda: self.switch_tab(0))
-        self.btn_group.addButton(btn_recent, 0)
-        sb_layout.addWidget(btn_recent)
-
-        btn_doc = QPushButton("Belge Görünümü")
-        btn_doc.setObjectName("sidebarNavBtn")
-        btn_doc.setCheckable(True)
-        btn_doc.clicked.connect(lambda: self.switch_tab(1))
-        self.btn_group.addButton(btn_doc, 1)
-        sb_layout.addWidget(btn_doc)
+        _add_sb_btn("Ana Sayfa", "home", 0, checked=True)
+        _add_sb_btn("Belge Görünümü", "file-text", 1)
 
         header2 = QLabel("ARAÇLAR")
         header2.setObjectName("sidebarHeader")
         sb_layout.addWidget(header2)
 
-        btn_merge = QPushButton("PDF Birleştir")
-        btn_merge.setObjectName("sidebarNavBtn")
-        btn_merge.setCheckable(True)
-        btn_merge.clicked.connect(lambda: self.switch_tab(2))
-        self.btn_group.addButton(btn_merge, 2)
-        sb_layout.addWidget(btn_merge)
-
-        btn_page = QPushButton("Sayfa Düzenle && Ayır")
-        btn_page.setObjectName("sidebarNavBtn")
-        btn_page.setCheckable(True)
-        btn_page.clicked.connect(lambda: self.switch_tab(3))
-        self.btn_group.addButton(btn_page, 3)
-        sb_layout.addWidget(btn_page)
-
-        btn_edit = QPushButton("Doldur && İmzala")
-        btn_edit.setObjectName("sidebarNavBtn")
-        btn_edit.setCheckable(True)
-        btn_edit.clicked.connect(lambda: self.switch_tab(4))
-        self.btn_group.addButton(btn_edit, 4)
-        sb_layout.addWidget(btn_edit)
-
-        btn_ocr = QPushButton("OCR Metin")
-        btn_ocr.setObjectName("sidebarNavBtn")
-        btn_ocr.setCheckable(True)
-        btn_ocr.clicked.connect(lambda: self.switch_tab(5))
-        self.btn_group.addButton(btn_ocr, 5)
-        sb_layout.addWidget(btn_ocr)
-
-        btn_conv = QPushButton("PDF Dönüştürücü")
-        btn_conv.setObjectName("sidebarNavBtn")
-        btn_conv.setCheckable(True)
-        btn_conv.clicked.connect(lambda: self.switch_tab(6))
-        self.btn_group.addButton(btn_conv, 6)
-        sb_layout.addWidget(btn_conv)
-
-        btn_comp = QPushButton("PDF Sıkıştırıcı")
-        btn_comp.setObjectName("sidebarNavBtn")
-        btn_comp.setCheckable(True)
-        btn_comp.clicked.connect(lambda: self.switch_tab(7))
-        self.btn_group.addButton(btn_comp, 7)
-        sb_layout.addWidget(btn_comp)
-
-        btn_sec = QPushButton("Güvenlik && Gizlilik")
-        btn_sec.setObjectName("sidebarNavBtn")
-        btn_sec.setCheckable(True)
-        btn_sec.clicked.connect(lambda: self.switch_tab(8))
-        self.btn_group.addButton(btn_sec, 8)
-        sb_layout.addWidget(btn_sec)
-
-        btn_pro = QPushButton("Belge Araçları")
-        btn_pro.setObjectName("sidebarNavBtn")
-        btn_pro.setCheckable(True)
-        btn_pro.clicked.connect(lambda: self.switch_tab(9))
-        self.btn_group.addButton(btn_pro, 9)
-        sb_layout.addWidget(btn_pro)
+        _add_sb_btn("PDF Birleştir", "layers", 2)
+        _add_sb_btn("Sayfa Düzenle && Ayır", "grid", 3)
+        _add_sb_btn("Doldur && İmzala", "pen", 4)
+        _add_sb_btn("OCR Metin", "scan", 5)
+        _add_sb_btn("PDF Dönüştürücü", "repeat", 6)
+        _add_sb_btn("PDF Sıkıştırıcı", "minimize", 7)
+        _add_sb_btn("Güvenlik && Gizlilik", "shield", 8)
+        _add_sb_btn("Belge Araçları", "wrench", 9)
 
         sb_layout.addStretch()
 
