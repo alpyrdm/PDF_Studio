@@ -7997,7 +7997,11 @@ class MainWindow(QMainWindow):
 
         help_menu = menubar.addMenu("Yardım")
 
-        shortcuts_action = QAction("Klavye Kısayolları	F1", self)
+        guide_action = QAction("Kullanım Rehberi (Neler Yapılabilir?)", self)
+        guide_action.triggered.connect(self.show_user_guide_dialog)
+        help_menu.addAction(guide_action)
+
+        shortcuts_action = QAction("Klavye Kısayolları\tF1", self)
         shortcuts_action.triggered.connect(self.show_shortcuts_dialog)
         help_menu.addAction(shortcuts_action)
 
@@ -8157,6 +8161,109 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'search_edit') and self.search_edit.text():
             self.search_edit.clear()
             self.setFocus()
+
+    def show_user_guide_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Kullanım Rehberi (Neler Yapılabilir?) — PDF Stüdyosu")
+        dlg.resize(720, 580)
+        dlg.setStyleSheet(FLAT_DARK_STYLE)
+        apply_dark_title_bar(dlg)
+
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        title = QLabel("PDF Stüdyosu — Neler Yapılabilir ve Nereden Yapılır?")
+        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #FFFFFF;")
+        lay.addWidget(title)
+
+        sub = QLabel("Tüm özellikler %100 çevrimdışı ve ücretsiz çalışır. Aradığınız özelliği aşağıdan filtreleyebilirsiniz:")
+        sub.setStyleSheet("color: #9A9A9A; font-size: 12px;")
+        lay.addWidget(sub)
+
+        filter_edit = QLineEdit()
+        filter_edit.setPlaceholderText("Özellik ara... (örn: yapışkan not, kitap, imza, ocr, şifre, görsel, link, sıkıştır)")
+        lay.addWidget(filter_edit)
+
+        guide_items = [
+            ("Okuma & Görünüm", "Yan Yana İki Sayfa (Kitap) Görünümü", "Belge Görünümü → Görünüm ▾ → Yan Yana İki Sayfa (Kitap)"),
+            ("Okuma & Görünüm", "Gece Modu & Sepya (Göz Koruma)", "Görünüm ▾ → Okuma Teması veya Ctrl+Shift+D / Ctrl+Shift+E"),
+            ("Okuma & Görünüm", "İçindekiler & Sayfa Önizleme Paneli", "Üst çubuktaki Panel butonu veya F4"),
+            ("Okuma & Görünüm", "Orta Tuş Otomatik Kaydırma (Auto-Scroll)", "PDF üzerinde fare orta tuşuna basıp fareyi yukarı/aşağı oynatın"),
+            ("Okuma & Görünüm", "El Aracı ile Sayfayı Tutup Kaydırma", "Üst çubuktaki El butonunu açıp sol tıkla sürükleyin"),
+            ("Okuma & Görünüm", "Belgede Arama & Sayfa İçi Vurgulama", "Sol üstteki arama kutusu veya Ctrl+F (F3 / Shift+F3 ile gezinin)"),
+            ("Okuma & Görünüm", "Sürükle-Bırak & Çoklu Sekme", "PDF dosyalarını pencereye sürükleyip bırakın; yeni PDF'ler sekmede açılır"),
+            ("Okuma & Görünüm", "Belge Özellikleri (Boyut, A4/mm, Fontlar)", "Dosya → Belge Özellikleri... veya Ctrl+D"),
+            ("Notlar & Linkler", "Yapışkan Not (Sticky Note) Ekle / Düzenle", "Sayfada herhangi bir yere sağ tık → Buraya Yapışkan Not Ekle... (Ctrl+S ile kaydedin)"),
+            ("Notlar & Linkler", "Mevcut PDF Notlarını Okuma / Silme", "Sayfadaki sarı not rozetine tıklayın veya üzerine gelip önizleyin"),
+            ("Notlar & Linkler", "Tıklanabilir Web & Belge İçi Bağlantılar", "PDF içindeki linklere doğrudan tıklayın (sağ tıkla adresi kopyalayabilirsiniz)"),
+            ("Düzenleme & İmza", "Mevcut PDF Metnini Değiştirme", "Sol Menü → Doldur & İmzala → Metni Değiştir (yazıya tıklayıp değiştirin)"),
+            ("Düzenleme & İmza", "El İmzası Çizme & Kayıtlı İmzalar", "Doldur & İmzala → İmza ▾ → İmza Çiz / Kayıtlı İmzalarım"),
+            ("Düzenleme & İmza", "Etkileşimli PDF Formu Doldurma (AcroForm)", "Doldur & İmzala → Form Doldur butonu"),
+            ("Düzenleme & İmza", "Geri Al / İleri Al / Öğe Silme", "Doldur & İmzala üst çubuğundaki Geri Al / İleri Al veya Ctrl+Z / Ctrl+Y / Delete"),
+            ("Güvenlik & Gizlilik", "AES-256 Şifreleme & Şifre Kaldırma", "Sol Menü → Güvenlik & Gizlilik → Şifrele / Şifre Kaldır sekmesi"),
+            ("Güvenlik & Gizlilik", "Kalıcı Sansür / Redaksiyon (TC, IBAN, Tel)", "Sol Menü → Güvenlik & Gizlilik → Kalıcı Redaksiyon sekmesi"),
+            ("Güvenlik & Gizlilik", "Gizli Meta Veri Temizleme", "Sol Menü → Güvenlik & Gizlilik → Meta Veri Temizleyici sekmesi"),
+            ("OCR & Dönüştürme", "Taranmış PDF'ten Metin Okuma & Aranabilir PDF", "Sol Menü → OCR Metin → Taranmış OCR Başlat → Aranabilir PDF Kaydet"),
+            ("OCR & Dönüştürme", "PDF → Word (.docx), Excel (.xlsx), PNG, Metin", "Sol Menü → PDF Dönüştürücü → Hedef formatı seçip dönüştürün"),
+            ("Belge Araçları", "PDF Birleştirme", "Sol Menü → PDF Birleştir → Dosya Ekle → Birleştir"),
+            ("Belge Araçları", "Sayfa Sıralama, Döndürme ve Silme", "Sol Menü → Sayfa Düzenle & Ayır (sayfaları sürükleyip sıralayın)"),
+            ("Belge Araçları", "PDF Boyutu Küçültme (Kayıpsız / Kayıplı)", "Sol Menü → PDF Sıkıştırıcı"),
+            ("Belge Araçları", "Filigran & Otomatik Sayfa Numarası", "Sol Menü → Belge Araçları → Filigran & Sayfa No sekmesi"),
+            ("Belge Araçları", "Akıllı PDF Bölme (Aralık veya Her N Sayfa)", "Sol Menü → Belge Araçları → Akıllı PDF Bölme sekmesi"),
+            ("Belge Araçları", "Fotoğraflardan PDF Oluşturma", "Sol Menü → Belge Araçları → Resimden PDF Oluştur sekmesi"),
+            ("Belge Araçları", "İki PDF Belgesini Karşılaştırma", "Sol Menü → Belge Araçları → İki PDF Karşılaştır sekmesi"),
+            ("Belge Araçları", "PDF İçindeki Orijinal Görselleri Ayıklama", "Sol Menü → Belge Araçları → Görsel Ayıkla sekmesi"),
+            ("Windows", "Sağ Tık 'Birlikte Aç' Menüsüne Ekleme", "Dosya → Windows 'Birlikte Aç' Menüsüne Ekle..."),
+        ]
+
+        tbl = QTableWidget(len(guide_items), 3)
+        tbl.setHorizontalHeaderLabels(["Kategori", "Özellik / Ne Yapılır?", "Nereden Yapılır?"])
+        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        tbl.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        tbl.setColumnWidth(1, 240)
+        tbl.verticalHeader().setVisible(False)
+        tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        tbl.setWordWrap(True)
+
+        def _populate(query=""):
+            q = query.strip().lower()
+            filtered = [
+                row for row in guide_items
+                if not q or q in row[0].lower() or q in row[1].lower() or q in row[2].lower()
+            ]
+            tbl.setRowCount(len(filtered))
+            for r_i, (cat, feat, where) in enumerate(filtered):
+                c_it = QTableWidgetItem(cat)
+                c_it.setForeground(QColor("#EF5350"))
+                f_it = QTableWidgetItem(feat)
+                f_it.setForeground(QColor("#FFFFFF"))
+                w_it = QTableWidgetItem(where)
+                w_it.setForeground(QColor("#CCCCCC"))
+                tbl.setItem(r_i, 0, c_it)
+                tbl.setItem(r_i, 1, f_it)
+                tbl.setItem(r_i, 2, w_it)
+            tbl.resizeRowsToContents()
+
+        _populate("")
+        filter_edit.textChanged.connect(_populate)
+        lay.addWidget(tbl, stretch=1)
+
+        btn_row = QHBoxLayout()
+        btn_shortcuts = QPushButton("Klavye Kısayolları (F1)")
+        btn_shortcuts.setObjectName("neutralBtn")
+        btn_shortcuts.clicked.connect(lambda: (dlg.accept(), self.show_shortcuts_dialog()))
+        btn_row.addWidget(btn_shortcuts)
+        btn_row.addStretch()
+        btn_close = QPushButton("Kapat")
+        btn_close.setObjectName("primaryRedBtn")
+        btn_close.setFixedWidth(100)
+        btn_close.clicked.connect(dlg.accept)
+        btn_row.addWidget(btn_close)
+        lay.addLayout(btn_row)
+        dlg.exec()
 
     def show_shortcuts_dialog(self):
         dlg = QDialog(self)
