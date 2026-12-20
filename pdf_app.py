@@ -5874,8 +5874,8 @@ class PdfConverterTab(QWidget):
         fmt_lbl.setStyleSheet("font-weight: bold; color: #CCCCCC;")
         self.fmt_combo = QComboBox()
         self.fmt_combo.addItems([
-            "Word — Temiz Düzenlenebilir (.docx) [Önerilen]",
-            "Word — Sayfa Düzeni Korumalı (.docx) [pdf2docx]",
+            "Word — Sayfa Düzeni Korumalı (.docx) [Önerilen]",
+            "Word — Sadece Temiz Metin & Tablo (.docx)",
             "Microsoft Excel Tablosu (.xlsx)",
             "Resim Dosyaları (.png)",
             "Metin Belgesi (.txt)"
@@ -5947,14 +5947,21 @@ class PdfConverterTab(QWidget):
                 raw_txt = page.get_text()
                 has_pct, has_semi = detect_page_broken_cmap(raw_txt)
 
-                # 1. Detect real tables first so we don't duplicate table text as plain paragraphs
+                # 1. Detect real tables (must have at least 2 non-empty columns so cover banners aren't misread as tables)
                 table_items = []
                 table_rects = []
                 try:
                     tabs = page.find_tables()
                     for tb in (tabs.tables if tabs else []):
                         rows = tb.extract()
-                        if rows and any(any(cell and str(cell).strip() for cell in r) for r in rows):
+                        if not rows or len(rows) < 2:
+                            continue
+                        n_cols = max(len(r) for r in rows)
+                        non_empty_cols = sum(
+                            1 for c_i in range(n_cols)
+                            if any(c_i < len(r) and r[c_i] and str(r[c_i]).strip() for r in rows)
+                        )
+                        if non_empty_cols >= 2:
                             tb_rect = fitz.Rect(tb.bbox)
                             table_rects.append(tb_rect)
                             table_items.append((tb_rect.y0, "table", rows))
@@ -6015,13 +6022,6 @@ class PdfConverterTab(QWidget):
                         para = word_doc.add_paragraph()
                         para.paragraph_format.space_before = Pt(6 if max_sz >= body_size * 1.2 else 2)
                         para.paragraph_format.space_after = Pt(4)
-
-                        # Center alignment detection for standalone headings
-                        brect = fitz.Rect(b["bbox"])
-                        if page.rect.width > 0 and brect.width < page.rect.width * 0.75:
-                            center_diff = abs((brect.x0 + brect.x1) / 2.0 - page.rect.width / 2.0)
-                            if center_diff < page.rect.width * 0.08:
-                                para.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
                         for l_idx, l in enumerate(lines):
                             if l_idx > 0:
@@ -6087,19 +6087,7 @@ class PdfConverterTab(QWidget):
         QApplication.processEvents()
 
         try:
-            if fmt_idx == 0:  # Word — Temiz Düzenlenebilir (.docx)
-                save_path, _ = QFileDialog.getSaveFileName(
-                    self, "Word Belgesi Kaydet", f"{fname_no_ext}.docx", "Microsoft Word (*.docx)"
-                )
-                if not save_path:
-                    self.progress_bar.setVisible(False)
-                    return
-
-                self.progress_bar.setValue(50)
-                QApplication.processEvents()
-                self._convert_to_clean_docx(self.current_pdf_path, save_path)
-
-            elif fmt_idx == 1:  # Word — Sayfa Düzeni Korumalı (.docx) [pdf2docx]
+            if fmt_idx == 0:  # Word — Sayfa Düzeni Korumalı (.docx) [Önerilen]
                 save_path, _ = QFileDialog.getSaveFileName(
                     self, "Word Belgesi Kaydet", f"{fname_no_ext}.docx", "Microsoft Word (*.docx)"
                 )
@@ -6123,6 +6111,18 @@ class PdfConverterTab(QWidget):
                     self._repair_docx_turkish_text(save_path, self.current_pdf_path)
                 else:
                     self._convert_to_clean_docx(self.current_pdf_path, save_path)
+
+            elif fmt_idx == 1:  # Word — Sadece Temiz Metin & Tablo (.docx)
+                save_path, _ = QFileDialog.getSaveFileName(
+                    self, "Word Belgesi Kaydet", f"{fname_no_ext}.docx", "Microsoft Word (*.docx)"
+                )
+                if not save_path:
+                    self.progress_bar.setVisible(False)
+                    return
+
+                self.progress_bar.setValue(50)
+                QApplication.processEvents()
+                self._convert_to_clean_docx(self.current_pdf_path, save_path)
 
             elif fmt_idx == 2:  # Excel (.xlsx) — real tables into columns!
                 save_path, _ = QFileDialog.getSaveFileName(
