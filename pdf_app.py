@@ -5892,11 +5892,23 @@ class PdfConverterTab(QWidget):
         self.progress_bar.setVisible(False)
         opt_layout.addWidget(self.progress_bar)
 
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+
         convert_btn = QPushButton("Şimdi Dönüştür")
         convert_btn.setObjectName("primaryRedBtn")
         convert_btn.setFixedHeight(34)
         convert_btn.clicked.connect(self.convert_pdf)
-        opt_layout.addWidget(convert_btn)
+        btn_row.addWidget(convert_btn, stretch=1)
+
+        self.word_open_btn = QPushButton("Microsoft Word ile Aç (En Yüksek Kalite)")
+        self.word_open_btn.setObjectName("neutralBtn")
+        self.word_open_btn.setFixedHeight(34)
+        self.word_open_btn.setToolTip("Özel tasarımlı PDF'leri bilgisayarınızdaki Microsoft Word'ün kendi dönüştürücüsüyle açar")
+        self.word_open_btn.clicked.connect(self.open_in_ms_word)
+        btn_row.addWidget(self.word_open_btn)
+
+        opt_layout.addLayout(btn_row)
 
         layout.addWidget(opt_card)
         layout.addStretch()
@@ -5913,6 +5925,48 @@ class PdfConverterTab(QWidget):
             self.current_pdf_path = fpath
             self.file_label.setText(f"{os.path.basename(fpath)}")
             self.file_label.setStyleSheet("color: #4CAF50; font-weight: bold;")
+
+    def _find_ms_word_exe(self):
+        if winreg is not None:
+            for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    with winreg.OpenKey(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe") as k:
+                        val, _ = winreg.QueryValueEx(k, "")
+                        if val and os.path.exists(val):
+                            return val
+                except OSError:
+                    pass
+        for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
+            if not base:
+                continue
+            for rel in (
+                r"Microsoft Office\root\Office16\WINWORD.EXE",
+                r"Microsoft Office\Office16\WINWORD.EXE",
+                r"Microsoft Office\Office15\WINWORD.EXE",
+            ):
+                cand = os.path.join(base, rel)
+                if os.path.exists(cand):
+                    return cand
+        return None
+
+    def open_in_ms_word(self):
+        if not self.current_pdf_path or not os.path.exists(self.current_pdf_path):
+            QMessageBox.warning(self, "Uyarı", "Lütfen önce bir PDF dosyası seçin.")
+            return
+        word_exe = self._find_ms_word_exe()
+        if not word_exe:
+            QMessageBox.information(
+                self,
+                "Microsoft Word Bulunamadı",
+                "Bu bilgisayarda Microsoft Word kurulu görünmüyor.\n"
+                "Yukarıdaki 'Şimdi Dönüştür' butonu ile çevrimdışı .docx dönüştürmeyi kullanabilirsiniz."
+            )
+            return
+        try:
+            subprocess.Popen([word_exe, os.path.abspath(self.current_pdf_path)])
+            self.status_callback("PDF Microsoft Word ile açıldı.")
+        except Exception as e:
+            QMessageBox.critical(self, "Hata", f"Microsoft Word başlatılamadı:\n{str(e)}")
 
     def _convert_to_clean_docx(self, pdf_path, save_path):
         """High-quality offline PyMuPDF + python-docx converter: clean editable paragraphs, real tables, styles & images."""
