@@ -2,28 +2,23 @@ import os
 import sys
 import subprocess
 
-ico_path = r"c:\Users\Okul\Desktop\PDF denemesi\app_icon.ico"
-script_path = r"c:\Users\Okul\Desktop\PDF denemesi\pdf_app.py"
-pythonw_path = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ico_path = os.path.join(BASE_DIR, "app_icon.ico")
+exe_path = os.path.join(BASE_DIR, "dist", "PDF_Studyo", "PDF_Studyo.exe")
+target_path = exe_path if os.path.exists(exe_path) else sys.executable
+args = "" if os.path.exists(exe_path) else f'"{os.path.join(BASE_DIR, "pdf_app.py")}"'
 
-desktop_dir = os.path.join(os.path.expanduser("~"), "Desktop")
-shortcut_path = os.path.join(desktop_dir, "PDF Stüdyosu.lnk")
+desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+shortcut_path = os.path.join(desktop, "PDF Stüdyosu.lnk")
 
 ps_script = f"""
-$WshShell = New-Object -ComObject WScript.Shell
+$WshShell = New-Object -comObject WScript.Shell
 $Shortcut = $WshShell.CreateShortcut("{shortcut_path}")
-$Shortcut.TargetPath = "{pythonw_path}"
-$Shortcut.Arguments = '"{script_path}"'
-$Shortcut.WorkingDirectory = "{r"c:\Users\Okul\Desktop\PDF denemesi"}"
-$Shortcut.IconLocation = "{ico_path}"
-$Shortcut.Description = "PDF Stüdyosu Masaüstü Uygulaması"
+$Shortcut.TargetPath = "{target_path}"
+$Shortcut.Arguments = '{args}'
+$Shortcut.WorkingDirectory = "{os.path.dirname(target_path)}"
+$Shortcut.IconLocation = "{ico_path},0"
 $Shortcut.Save()
 """
-
-ps_cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script]
-res = subprocess.run(ps_cmd, capture_output=True, text=True)
-
-if res.returncode == 0:
-    print(f"Masaüstü kısayolu güvenli pythonw ile güncellendi: {shortcut_path}")
-else:
-    print(f"Hata: {res.stderr}")
+subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], check=True)
+print("Masaüstü kısayolu güncellendi:", shortcut_path)

@@ -41,3 +41,11 @@ Get the latest **Windows** (`PDF_Studyo_Portable.zip`) and **macOS** (`PDF_Study
 - **OCR & Converter:** Built-in Windows native offline OCR to Searchable PDF; convert PDF to Word (`.docx`), Excel (`.xlsx`), PNG images, and plain text.
 - **Document Tools:** PDF Merger, drag-and-drop Page Manager, Lossless & Lossy PDF Compressor, Watermarks & Page Numbers, Smart PDF Split, Images to PDF, Two-PDF Visual/Text Comparison, and Embedded Original Image Extractor.
 - **Optional Remote Updates:** Checks GitHub Releases for new versions and lets you update in one click (or skip/defer anytime).
+
+---
+
+## Lisans & Sorumluluk Reddi / License & Disclaimer
+- Bu yazılım **GNU AGPL-3.0** lisansı altında açık kaynak olarak sunulmaktadır ([LICENSE](LICENSE)). Yazılım **"olduğu gibi" (AS-IS)**, hiçbir açık veya zımni garanti verilmeksizin paylaşılır.
+- This software is open-source under the **GNU AGPL-3.0** license ([LICENSE](LICENSE)) and is provided **"AS-IS"** without warranty of any kind.
+- **Third-Party Open-Source Libraries:** PyQt6 (GPL-3.0), PyMuPDF / MuPDF (AGPL-3.0), pdf2docx (GPL-3.0), Pillow (HPND), pypdf (BSD-3-Clause), python-docx (MIT), openpyxl (MIT).
+
