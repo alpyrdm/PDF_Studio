@@ -135,7 +135,7 @@ def make_svg_icon(name, color="#CCCCCC", active_color=None, size=16):
 
 # Application Version & Remote Update Repository (GitHub Releases)
 APP_VERSION = "1.0.0"
-GITHUB_REPO = ""  # Örn: "kullaniciadi/pdf-studyo" (GitHub depo adını girince uzaktan güncelleme aktif olur)
+GITHUB_REPO = "alpyrdm/PDF_Studio"
 
 # Application Base Directories and Asset Paths
 if getattr(sys, 'frozen', False):
