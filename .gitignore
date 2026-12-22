@@ -2,16 +2,13 @@
 build/
 dist/
 *.zip
-*.log
+*.dmg
+*.lnk
 __pycache__/
 *.pyc
 *.pyo
+.DS_Store
 
-# Temporary test & scratch outputs
-crop_*.png
-render_*.png
-test_*.png
-viewer_scroll_rendered.png
-scratch_ico_preview.png
-scratch_test_pdf.py
-*.tmp_save.pdf
+# Local sample/test files
+ornek_belge_*.pdf
+tab_close.png

@@ -1,0 +1,115 @@
+name: Build & Release PDF Stüdyosu (Windows + macOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build Windows Executable
+        run: pyinstaller --noconfirm PDF_Studyo.spec
+
+      - name: Package Windows Portable ZIP
+        shell: pwsh
+        run: Compress-Archive -Path "dist/PDF_Studyo" -DestinationPath "PDF_Studyo_Portable.zip" -Force
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDF_Studyo_Windows
+          path: PDF_Studyo_Portable.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build macOS App Bundle
+        run: |
+          pyinstaller --noconfirm --windowed --name "PDF_Studyo" \
+            --add-data "app_icon.ico:." \
+            --add-data "logo_transparent.png:." \
+            --add-data "logo.png:." \
+            --hidden-import fitz \
+            --hidden-import pypdf \
+            --hidden-import PIL \
+            --hidden-import PIL.ImageOps \
+            --hidden-import PyQt6.QtPrintSupport \
+            --hidden-import PyQt6.QtNetwork \
+            --hidden-import PyQt6.QtSvg \
+            --hidden-import docx \
+            --hidden-import openpyxl \
+            --hidden-import pdf2docx \
+            --osx-bundle-identifier "com.pdfstudyo.app" \
+            pdf_app.py
+
+      - name: Register .pdf file type in Info.plist & Package macOS ZIP
+        run: |
+          PLIST="dist/PDF_Studyo.app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDocumentTypes array" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDocumentTypes:0 dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDocumentTypes:0:CFBundleTypeName string 'PDF Document'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDocumentTypes:0:CFBundleTypeRole string 'Editor'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDocumentTypes:0:CFBundleTypeExtensions array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDocumentTypes:0:CFBundleTypeExtensions:0 string 'pdf'" "$PLIST"
+          cd dist && ditto -c -k --sequesterRsrc --keepParent "PDF_Studyo.app" "../PDF_Studyo_macOS.zip"
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDF_Studyo_macOS
+          path: PDF_Studyo_macOS.zip
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PDF_Studyo_Windows
+
+      - name: Download macOS Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PDF_Studyo_macOS
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            PDF_Studyo_Portable.zip
+            PDF_Studyo_macOS.zip
