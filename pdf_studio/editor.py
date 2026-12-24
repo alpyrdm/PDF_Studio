@@ -728,9 +728,10 @@ class SmartPdfTextItem(QGraphicsTextItem):
         else:
             super().paint(painter, option, widget)
 
-    def mouseDoubleClickEvent(self, event):
+    def open_edit_dialog(self, parent_win=None):
         views = self.scene().views() if self.scene() else []
-        parent_win = views[0].window() if views else None
+        if parent_win is None and views:
+            parent_win = views[0].window()
         has_cover = self.linked_cover is not None and self.linked_cover.scene() is not None
         dlg = SmartTextEditDialog(
             parent=parent_win,
@@ -763,6 +764,11 @@ class SmartPdfTextItem(QGraphicsTextItem):
                 self.linked_cover.update_bg_color(vals["bg_color"])
             if views and hasattr(views[0], "item_added_signal"):
                 views[0].item_added_signal.emit()
+            return True
+        return False
+
+    def mouseDoubleClickEvent(self, event):
+        self.open_edit_dialog()
         event.accept()
 
 
@@ -857,9 +863,32 @@ class EditorCanvasView(QGraphicsView):
     def _find_spans_in_rect(self, rect):
         return [s for s in self.page_text_spans if rect.intersects(s["rect"])]
 
+    def _find_existing_text_item_at(self, pos_or_rect):
+        """Returns an existing SmartPdfTextItem if pos_or_rect hits it or its linked CoverRectItem."""
+        if not self.scene():
+            return None
+        is_rect = isinstance(pos_or_rect, QRectF)
+        for it in self.scene().items():
+            if isinstance(it, SmartPdfTextItem) and it.isVisible():
+                item_r = it.sceneBoundingRect().adjusted(-2, -2, 2, 2)
+                cover = getattr(it, "linked_cover", None)
+                cover_r = cover.sceneBoundingRect().adjusted(-2, -2, 2, 2) if (cover and cover.scene() is self.scene()) else QRectF()
+                if is_rect:
+                    if item_r.intersects(pos_or_rect) or (not cover_r.isNull() and cover_r.intersects(pos_or_rect)):
+                        return it
+                else:
+                    if item_r.contains(pos_or_rect) or (not cover_r.isNull() and cover_r.contains(pos_or_rect)):
+                        return it
+        return None
+
     def _open_replace_dialog(self, target_rect, initial_text="", font_family="Arial",
                              font_size=11.0, bold=False, italic=False, text_color=None,
                              origin_pt=None, show_cover=True, detected_pdf_font=None):
+        if show_cover:
+            existing = self._find_existing_text_item_at(target_rect)
+            if existing is not None:
+                existing.open_edit_dialog(self.window())
+                return
         bg_col = sample_cell_bg_color(self.bg_qimage, target_rect, self.bg_dpi) if show_cover else QColor(255, 255, 255)
         dlg = SmartTextEditDialog(
             parent=self.window(),
@@ -958,12 +987,13 @@ class EditorCanvasView(QGraphicsView):
         pos = self.mapToScene(event.pos())
 
         if self.mode == "edit_text":
-            # If user clicked directly on an already-created SmartPdfTextItem, let them select/edit it
-            hit_items = self.scene().items(pos)
-            for it in hit_items:
-                if isinstance(it, SmartPdfTextItem):
-                    super().mousePressEvent(event)
-                    return
+            # If user clicked an already-edited text item (or its linked cover), edit THAT item in place
+            # instead of stacking a second overlapping SmartPdfTextItem on top of it!
+            existing = self._find_existing_text_item_at(pos)
+            if existing is not None:
+                existing.open_edit_dialog(self.window())
+                event.accept()
+                return
             self._drawing = True
             self.edit_start_pos = pos
             self.edit_drag_rect_item = QGraphicsRectItem(QRectF(pos, pos))
