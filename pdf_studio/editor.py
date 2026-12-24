@@ -1,4 +1,5 @@
 from pdf_studio.core import *
+from pdf_studio.core import _CRISP_INK_SINGLE_LUT
 
 
 # --------------------------------------------------------------------------
@@ -228,7 +229,7 @@ def guess_qt_font_family(pdf_font_name, pdf_flags=0):
     # 4. Known cross-platform / Office / LaTeX / Mac metric-equivalent font aliases
     low = raw.lower()
     alias_map = [
-        (("times", "nimbusrom", "freeserif", "liberationserif", "cmr", "stix", "TeXGyreTermes".lower()), "Times New Roman"),
+        (("times", "nimbusrom", "freeserif", "liberationserif", "cmr", "cmbx", "cmti", "cmmi", "cmsl", "lmroman", "lmbx", "ecrm", "ecbx", "stix", "TeXGyreTermes".lower()), "Times New Roman"),
         (("aptos", "calibri", "carlito"), "Calibri"),
         (("cambria", "caladea"), "Cambria"),
         (("georgia",), "Georgia"),
@@ -236,12 +237,12 @@ def guess_qt_font_family(pdf_font_name, pdf_flags=0):
         (("palatino", "pala", "bookantiqua"), "Palatino Linotype"),
         (("segoe", "sanfrancisco", "sfpro", "sfui"), "Segoe UI"),
         (("consola", "menlo", "monaco", "inconsolata", "firacode"), "Consolas"),
-        (("cour", "freemono", "liberationmono", "nimbusmono"), "Courier New"),
+        (("cour", "freemono", "liberationmono", "nimbusmono", "cmtt", "lmtt"), "Courier New"),
         (("verdana", "dejavusans"), "Verdana"),
         (("tahoma",), "Tahoma"),
         (("trebuchet",), "Trebuchet MS"),
         (("centurygothic", "avantgarde", "futura"), "Century Gothic"),
-        (("helvetica", "arial", "freesans", "liberationsans", "nimbussans"), "Arial"),
+        (("helvetica", "arial", "freesans", "liberationsans", "nimbussans", "cmss", "lmss"), "Arial"),
     ]
     installed_set = {f.lower(): f for f in _INSTALLED_FAMILIES_CACHE} if _INSTALLED_FAMILIES_CACHE else {}
     for keys, target in alias_map:
