@@ -864,20 +864,34 @@ class EditorCanvasView(QGraphicsView):
         return [s for s in self.page_text_spans if rect.intersects(s["rect"])]
 
     def _find_existing_text_item_at(self, pos_or_rect):
-        """Returns an existing SmartPdfTextItem if pos_or_rect hits it or its linked CoverRectItem."""
+        """Returns an existing SmartPdfTextItem if pos_or_rect genuinely targets it (not a neighboring span)."""
         if not self.scene():
             return None
         is_rect = isinstance(pos_or_rect, QRectF)
+        clicked_span = None if is_rect else self._find_span_at(pos_or_rect)
         for it in self.scene().items():
             if isinstance(it, SmartPdfTextItem) and it.isVisible():
-                item_r = it.sceneBoundingRect().adjusted(-2, -2, 2, 2)
+                br = it.boundingRect()
+                # Tight ink rect (exclude the 4pt right padding so adjacent words like '1.' aren't hijacked)
+                ink_r = QRectF(it.scenePos().x(), it.scenePos().y(), max(4.0, br.width() - 3.5), br.height())
                 cover = getattr(it, "linked_cover", None)
-                cover_r = cover.sceneBoundingRect().adjusted(-2, -2, 2, 2) if (cover and cover.scene() is self.scene()) else QRectF()
+                cover_r = cover.sceneBoundingRect() if (cover and cover.scene() is self.scene()) else QRectF()
                 if is_rect:
-                    if item_r.intersects(pos_or_rect) or (not cover_r.isNull() and cover_r.intersects(pos_or_rect)):
-                        return it
+                    ref_r = cover_r if not cover_r.isNull() else ink_r
+                    inter = ref_r.intersected(pos_or_rect)
+                    if not inter.isEmpty():
+                        inter_area = inter.width() * inter.height()
+                        min_area = max(1.0, min(ref_r.width() * ref_r.height(), pos_or_rect.width() * pos_or_rect.height()))
+                        if (inter_area / min_area) >= 0.4:
+                            return it
                 else:
-                    if item_r.contains(pos_or_rect) or (not cover_r.isNull() and cover_r.contains(pos_or_rect)):
+                    if not cover_r.isNull():
+                        if cover_r.contains(pos_or_rect):
+                            return it
+                        # If the click is on a DIFFERENT PDF span outside this item's cover, don't hijack it
+                        if clicked_span is not None and not cover_r.intersects(clicked_span["rect"]):
+                            continue
+                    if ink_r.contains(pos_or_rect):
                         return it
         return None
 
