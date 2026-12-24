@@ -483,6 +483,7 @@ class CoverRectItem(QGraphicsRectItem):
 
 
 _FITZ_FONT_OBJ_CACHE = {}
+_EMBEDDED_FONT_CHECK_CACHE = {}
 _ALPHA_INVERT_LUT = [255 - v for v in range(256)]
 
 
@@ -497,13 +498,53 @@ def _get_cached_fitz_font(font_file):
     return _FITZ_FONT_OBJ_CACHE[font_file]
 
 
+def can_use_embedded_font(font_buffer, text):
+    """
+    Verifies whether a PDF's own extracted embedded font buffer contains valid, renderable
+    Unicode glyphs for every character in `text` (e.g. LaTeX CMBX10/CMR10, custom OTF/TTF).
+    Safely rejects stripped-CMap subsets or missing characters so we fall back cleanly.
+    """
+    if not font_buffer or not text:
+        return False
+    sample = "".join(ch for ch in text if not ch.isspace())
+    if not sample:
+        return False
+    cache_key = (len(font_buffer), font_buffer[:32], sample)
+    if cache_key in _EMBEDDED_FONT_CHECK_CACHE:
+        return _EMBEDDED_FONT_CHECK_CACHE[cache_key]
+    ok = False
+    try:
+        ff = fitz.Font(fontbuffer=font_buffer)
+        if all(ff.has_glyph(ord(ch)) for ch in sample):
+            probe = sample[:16]
+            if ff.text_length(probe, fontsize=12.0) >= len(probe) * 2.0:
+                tmp = fitz.open()
+                try:
+                    tp = tmp.new_page(width=260, height=40)
+                    tp.insert_font(fontname="F_chk", fontbuffer=font_buffer)
+                    tp.insert_text(fitz.Point(2, 26), probe, fontname="F_chk", fontsize=12.0, color=(0, 0, 0))
+                    pix = tp.get_pixmap(colorspace=fitz.csGRAY, alpha=False)
+                    dark_px = sum(1 for b in pix.samples if b < 220)
+                    ok = dark_px >= max(12, len(probe) * 5)
+                finally:
+                    tmp.close()
+    except Exception:
+        ok = False
+    if len(_EMBEDDED_FONT_CHECK_CACHE) > 256:
+        _EMBEDDED_FONT_CHECK_CACHE.clear()
+    _EMBEDDED_FONT_CHECK_CACHE[cache_key] = ok
+    return ok
+
+
 class SmartPdfTextItem(QGraphicsTextItem):
     """
     MuPDF-rendered WYSIWYG PDF text item: renders live glyphs via PyMuPDF + Lanczos3 + Ink Contrast LUT
     so live canvas text matches the surrounding PDF page 100% identically (zero ClearType fringes!).
+    Uses the PDF's own embedded font when all typed characters exist in it; falls back to system TTF otherwise.
     """
     def __init__(self, text, font_family="Arial", pdf_font_size=11.0,
-                 bold=False, italic=False, text_color=None, linked_cover=None):
+                 bold=False, italic=False, text_color=None, linked_cover=None,
+                 embedded_font_buffer=None):
         super().__init__(text)
         self.font_family = font_family
         self.pdf_font_size = float(pdf_font_size)
@@ -511,6 +552,7 @@ class SmartPdfTextItem(QGraphicsTextItem):
         self.is_italic = bool(italic)
         self.text_color = QColor(text_color) if text_color else QColor(20, 20, 20)
         self.linked_cover = linked_cover
+        self.embedded_font_buffer = embedded_font_buffer
         self._mupdf_pixmap = None
         self._rendered_scale = 0.0
         self._rect_pt = QRectF(0, 0, 40, 14)
@@ -521,6 +563,16 @@ class SmartPdfTextItem(QGraphicsTextItem):
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.apply_style()
+
+    def _resolve_active_font(self, text):
+        """Returns (fitz.Font, font_file_or_None, font_buffer_or_None)."""
+        if self.embedded_font_buffer and can_use_embedded_font(self.embedded_font_buffer, text):
+            try:
+                return fitz.Font(fontbuffer=self.embedded_font_buffer), None, self.embedded_font_buffer
+            except Exception:
+                pass
+        font_file = resolve_windows_font_file(self.font_family, self.is_bold, self.is_italic)
+        return _get_cached_fitz_font(font_file), font_file, None
 
     def _current_view_phys_scale(self):
         views = self.scene().views() if self.scene() else []
@@ -549,8 +601,7 @@ class SmartPdfTextItem(QGraphicsTextItem):
             self.prepareGeometryChange()
             self._rect_pt = QRectF(0, 0, 10, 10)
             return
-        font_file = resolve_windows_font_file(self.font_family, self.is_bold, self.is_italic)
-        ff = _get_cached_fitz_font(font_file)
+        ff, _, _ = self._resolve_active_font(text)
         fs = max(4.0, self.pdf_font_size)
         lines = text.split("\n")
         max_w = 8.0
@@ -577,8 +628,7 @@ class SmartPdfTextItem(QGraphicsTextItem):
             self._rendered_scale = phys_scale
             return
 
-        font_file = resolve_windows_font_file(self.font_family, self.is_bold, self.is_italic)
-        ff = _get_cached_fitz_font(font_file)
+        ff, font_file, font_buffer = self._resolve_active_font(text)
         fs = max(4.0, self.pdf_font_size)
         lines = text.split("\n")
 
@@ -596,16 +646,16 @@ class SmartPdfTextItem(QGraphicsTextItem):
         pad_top = 1.0
         self.baseline_offset_y = asc_pt + pad_top
 
-        w_pt = max_w + 4.0
-        h_pt = pad_top + asc_pt + desc_pt + max(0, len(lines) - 1) * self.line_height_pt + 1.5
-
         w_pt = self._rect_pt.width()
         h_pt = self._rect_pt.height()
 
         try:
             tmp = fitz.open()
             tp = tmp.new_page(width=w_pt, height=h_pt)
-            if font_file:
+            if font_buffer:
+                tp.insert_font(fontname="F_live", fontbuffer=font_buffer)
+                fname = "F_live"
+            elif font_file:
                 tp.insert_font(fontname="F_live", fontfile=font_file)
                 fname = "F_live"
             else:
@@ -697,6 +747,10 @@ class SmartPdfTextItem(QGraphicsTextItem):
         )
         if dlg.exec() == QDialog.DialogCode.Accepted:
             vals = dlg.get_values()
+            if (vals["font_family"] != self.font_family
+                    or vals["bold"] != self.is_bold
+                    or vals["italic"] != self.is_italic):
+                self.embedded_font_buffer = None
             self.setPlainText(vals["text"])
             self.font_family = vals["font_family"]
             self.pdf_font_size = vals["font_size"]
@@ -740,6 +794,7 @@ class EditorCanvasView(QGraphicsView):
         self._drawing = False
         self.page_text_spans = []
         self.page_words = []
+        self.page_font_buffers = {}
         self.bg_qimage = None
         self.bg_dpi = 300
         self.hover_rect_item = None
@@ -835,6 +890,19 @@ class EditorCanvasView(QGraphicsView):
 
             if new_text != "":
                 self.font_size = vals["font_size"]
+                emb_buf = None
+                if detected_pdf_font:
+                    user_kept_font = (
+                        vals["font_family"] == font_family
+                        and vals["bold"] == bold
+                        and vals["italic"] == italic
+                    )
+                    if user_kept_font:
+                        cand_buf = self.page_font_buffers.get(detected_pdf_font)
+                        if not cand_buf and "+" in detected_pdf_font:
+                            cand_buf = self.page_font_buffers.get(detected_pdf_font.split("+", 1)[1])
+                        if cand_buf and can_use_embedded_font(cand_buf, new_text):
+                            emb_buf = cand_buf
                 txt_item = SmartPdfTextItem(
                     text=new_text,
                     font_family=vals["font_family"],
@@ -843,6 +911,7 @@ class EditorCanvasView(QGraphicsView):
                     italic=vals["italic"],
                     text_color=vals["text_color"],
                     linked_cover=cover_item,
+                    embedded_font_buffer=emb_buf,
                 )
                 if origin_pt is not None:
                     txt_x = target_rect.left()
@@ -1870,8 +1939,9 @@ class PdfEditorTab(QWidget):
                         qcol = QColor((c >> 16) & 255, (c >> 8) & 255, c & 255)
                         flags = s.get("flags", 0)
                         font_name = s.get("font", "Arial")
-                        is_bold = bool(flags & 16) or ("bold" in font_name.lower())
-                        is_italic = bool(flags & 2) or ("italic" in font_name.lower()) or ("oblique" in font_name.lower())
+                        fn_low = font_name.lower()
+                        is_bold = bool(flags & 16) or ("bold" in fn_low) or ("cmbx" in fn_low) or ("lmbx" in fn_low) or ("ecbx" in fn_low)
+                        is_italic = bool(flags & 2) or ("italic" in fn_low) or ("oblique" in fn_low) or ("cmti" in fn_low) or ("cmsl" in fn_low) or ("cmmi" in fn_low)
                         ox, oy = s.get("origin", (x0, y1))
                         spans.append({
                             "rect": QRectF(x0, y0, x1 - x0, y1 - y0),
@@ -1910,6 +1980,24 @@ class PdfEditorTab(QWidget):
         has_pct_i, has_semi_i = detect_page_broken_cmap(raw_page_txt)
         self.canvas_view.page_text_spans = self._extract_page_text_spans(page, has_pct_i, has_semi_i)
         self.canvas_view.page_words = self._extract_page_words(page, has_pct_i, has_semi_i)
+        page_font_buffers = {}
+        try:
+            for f_info in (page.get_fonts(full=True) or []):
+                xref = f_info[0]
+                basefont = f_info[3] if len(f_info) > 3 else ""
+                if not xref or not basefont:
+                    continue
+                try:
+                    _, _, _, content = self.doc.extract_font(xref)
+                    if content:
+                        page_font_buffers[basefont] = content
+                        if "+" in basefont:
+                            page_font_buffers[basefont.split("+", 1)[1]] = content
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        self.canvas_view.page_font_buffers = page_font_buffers
 
         # Create background pixmap item (Lanczos3 1:1 physical pixel resolution)
         self.bg_pixmap_item = QGraphicsPixmapItem()
@@ -2140,15 +2228,26 @@ class PdfEditorTab(QWidget):
                     italic = qfont.italic()
                     col = item.defaultTextColor()
 
-                font_file = resolve_windows_font_file(family, bold, italic)
-                if font_file:
-                    if font_file not in loaded_fonts:
+                emb_buf = None
+                if isinstance(item, SmartPdfTextItem) and item.embedded_font_buffer and can_use_embedded_font(item.embedded_font_buffer, text):
+                    emb_buf = item.embedded_font_buffer
+                if emb_buf is not None:
+                    buf_key = ("emb", len(emb_buf), emb_buf[:32])
+                    if buf_key not in loaded_fonts:
                         fname = f"F_edit_{len(loaded_fonts)}"
-                        page.insert_font(fontname=fname, fontfile=font_file)
-                        loaded_fonts[font_file] = fname
-                    pdf_fontname = loaded_fonts[font_file]
+                        page.insert_font(fontname=fname, fontbuffer=emb_buf)
+                        loaded_fonts[buf_key] = fname
+                    pdf_fontname = loaded_fonts[buf_key]
                 else:
-                    pdf_fontname = "helv"
+                    font_file = resolve_windows_font_file(family, bold, italic)
+                    if font_file:
+                        if font_file not in loaded_fonts:
+                            fname = f"F_edit_{len(loaded_fonts)}"
+                            page.insert_font(fontname=fname, fontfile=font_file)
+                            loaded_fonts[font_file] = fname
+                        pdf_fontname = loaded_fonts[font_file]
+                    else:
+                        pdf_fontname = "helv"
 
                 base_pos = item.scenePos()
                 rgb = (col.redF(), col.greenF(), col.blueF())
