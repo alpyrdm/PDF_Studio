@@ -21,17 +21,19 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
+      - name: Install dependencies (lean headless OpenCV)
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip uninstall -y opencv-python || true
+          pip install --force-reinstall --no-deps opencv-python-headless
 
       - name: Build Windows Executable
         run: pyinstaller --noconfirm PDF_Studyo.spec
 
-      - name: Package Windows Portable ZIP
-        shell: pwsh
-        run: Compress-Archive -Path "dist/PDF_Studyo" -DestinationPath "PDF_Studyo_Portable.zip" -Force
+      - name: Package Windows Portable ZIP (Max Compression)
+        run: |
+          python -c "import os, zipfile; root='dist/PDF_Studyo'; zf=zipfile.ZipFile('PDF_Studyo_Portable.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9); [zf.write(os.path.join(dp,f), os.path.join('PDF_Studyo', os.path.relpath(os.path.join(dp,f), root))) for dp,_,fs in os.walk(root) for f in fs]; zf.close(); print('ZIP size MB:', round(os.path.getsize('PDF_Studyo_Portable.zip')/(1024*1024), 2))"
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
@@ -50,10 +52,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
+      - name: Install dependencies (lean headless OpenCV)
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip uninstall -y opencv-python || true
+          pip install --force-reinstall --no-deps opencv-python-headless
 
       - name: Build macOS App Bundle
         run: |
@@ -71,6 +75,13 @@ jobs:
             --hidden-import docx \
             --hidden-import openpyxl \
             --hidden-import pdf2docx \
+            --exclude-module tkinter \
+            --exclude-module _tkinter \
+            --exclude-module tcl \
+            --exclude-module tk \
+            --exclude-module unittest \
+            --exclude-module pydoc \
+            --exclude-module xmlrpc \
             --osx-bundle-identifier "com.pdfstudyo.app" \
             pdf_app.py
 

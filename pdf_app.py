@@ -6353,6 +6353,83 @@ $obj | ConvertTo-Json -Compress -Depth 4
 """
 
 
+_MAC_OCR_SWIFT_SCRIPT = r'''
+import Foundation
+import Vision
+import AppKit
+
+let args = CommandLine.arguments
+if args.count < 2 {
+    print("{\"error\":\"Missing image path\"}")
+    exit(0)
+}
+let imgPath = args[1]
+let langArg = args.count >= 3 ? args[2] : "tr"
+
+guard let nsImg = NSImage(contentsOfFile: imgPath),
+      let tiffData = nsImg.tiffRepresentation,
+      let bitmap = NSBitmapImageRep(data: tiffData),
+      let cgImg = bitmap.cgImage else {
+    print("{\"error\":\"Gorsel okunamadi\"}")
+    exit(0)
+}
+
+let imgW = Double(cgImg.width)
+let imgH = Double(cgImg.height)
+let req = VNRecognizeTextRequest()
+req.recognitionLevel = .accurate
+req.usesLanguageCorrection = true
+if langArg == "en-US" {
+    req.recognitionLanguages = ["en-US", "tr-TR"]
+} else if langArg == "tr" {
+    req.recognitionLanguages = ["tr-TR", "en-US"]
+} else {
+    req.automaticallyDetectsLanguage = true
+}
+
+let handler = VNImageRequestHandler(cgImage: cgImg, options: [:])
+do {
+    try handler.perform([req])
+    let obs = req.results ?? []
+    var lines: [String] = []
+    var wordsOut: [[String: Any]] = []
+    for item in obs {
+        guard let top = item.topCandidates(1).first else { continue }
+        let lineText = top.string
+        lines.append(lineText)
+        let parts = lineText.split(separator: " ")
+        var searchStart = lineText.startIndex
+        for part in parts {
+            let wordStr = String(part)
+            if let r = lineText.range(of: wordStr, range: searchStart..<lineText.endIndex) {
+                searchStart = r.upperBound
+                if let boxObs = try? top.boundingBox(for: r) {
+                    let bb = boxObs.boundingBox
+                    let x = bb.origin.x * imgW
+                    let y = (1.0 - bb.origin.y - bb.size.height) * imgH
+                    let w = bb.size.width * imgW
+                    let h = bb.size.height * imgH
+                    wordsOut.append(["t": wordStr, "x": x, "y": y, "w": w, "h": h])
+                }
+            }
+        }
+    }
+    let result: [String: Any] = [
+        "text": lines.joined(separator: "\n"),
+        "words": wordsOut,
+        "img_w": Int(imgW),
+        "img_h": Int(imgH)
+    ]
+    let jsonData = try JSONSerialization.data(withJSONObject: result, options: [])
+    if let jsonStr = String(data: jsonData, encoding: .utf8) {
+        print(jsonStr)
+    }
+} catch {
+    print("{\"error\":\"Apple Vision OCR hatasi: \\(error.localizedDescription)\"}")
+}
+'''
+
+
 class WindowsOcrThread(QThread):
     progress = pyqtSignal(int, str)
     finished_ocr = pyqtSignal(bool, str, list)  # success, full_text_or_err, pages_data
@@ -6367,22 +6444,30 @@ class WindowsOcrThread(QThread):
         self._cancelled = True
 
     def run(self):
-        if sys.platform != "win32":
+        if sys.platform not in ("win32", "darwin"):
             self.finished_ocr.emit(
                 False,
-                "Taranmış görüntü OCR motoru şu an Windows yerleşik OCR servisini kullanır. "
-                "macOS/Linux üzerinde dijital PDF metinleri için 'Dijital Metni Çıkar' butonunu kullanabilirsiniz.",
+                "Taranmış görüntü OCR motoru Windows (WinRT OCR) ve macOS (Apple Vision OCR) üzerinde desteklenir. "
+                "Dijital PDF metinleri için 'Dijital Metni Çıkar' butonunu kullanabilirsiniz.",
                 [],
             )
             return
-        ps_file = None
+        script_file = None
         img_file = None
+        doc = None
         try:
             tmp_dir = tempfile.gettempdir()
-            ps_file = os.path.join(tmp_dir, f"pdf_studyo_ocr_{os.getpid()}.ps1")
             img_file = os.path.join(tmp_dir, f"pdf_studyo_ocr_page_{os.getpid()}.png")
-            with open(ps_file, "w", encoding="utf-8") as f:
-                f.write(_WIN_OCR_PS_SCRIPT)
+            if sys.platform == "win32":
+                script_file = os.path.join(tmp_dir, f"pdf_studyo_ocr_{os.getpid()}.ps1")
+                with open(script_file, "w", encoding="utf-8") as f:
+                    f.write(_WIN_OCR_PS_SCRIPT)
+                engine_label = "Windows OCR"
+            else:
+                script_file = os.path.join(tmp_dir, f"pdf_studyo_ocr_{os.getpid()}.swift")
+                with open(script_file, "w", encoding="utf-8") as f:
+                    f.write(_MAC_OCR_SWIFT_SCRIPT)
+                engine_label = "Apple Vision OCR"
 
             doc = fitz.open(self.pdf_path)
             total = len(doc)
@@ -6392,22 +6477,26 @@ class WindowsOcrThread(QThread):
 
             for i in range(total):
                 if self._cancelled:
-                    doc.close()
                     self.finished_ocr.emit(False, "OCR işlemi iptal edildi.", [])
                     return
-                self.progress.emit(int((i / max(1, total)) * 100), f"Sayfa {i + 1} / {total} taranıyor (Windows OCR)...")
+                self.progress.emit(int((i / max(1, total)) * 100), f"Sayfa {i + 1} / {total} taranıyor ({engine_label})...")
                 page = doc[i]
                 pix = page.get_pixmap(dpi=200, alpha=False)
                 pix.save(img_file)
 
+                if sys.platform == "win32":
+                    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_file, "-ImgPath", img_file, "-LangTag", self.lang_tag]
+                else:
+                    cmd = ["/usr/bin/swift", script_file, img_file, self.lang_tag]
+
                 proc = subprocess.run(
-                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps_file, "-ImgPath", img_file, "-LangTag", self.lang_tag],
+                    cmd,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     creationflags=creation_flags,
-                    timeout=60,
+                    timeout=90,
                 )
                 raw_out = (proc.stdout or "").strip()
                 json_start = raw_out.find("{")
@@ -6417,7 +6506,6 @@ class WindowsOcrThread(QThread):
                     data = {"text": "", "words": [], "img_w": pix.width, "img_h": pix.height}
 
                 if "error" in data:
-                    doc.close()
                     self.finished_ocr.emit(False, data["error"], [])
                     return
 
@@ -6430,13 +6518,17 @@ class WindowsOcrThread(QThread):
                     "img_h": data.get("img_h", pix.height),
                 })
 
-            doc.close()
             self.progress.emit(100, "OCR tamamlandı!")
             self.finished_ocr.emit(True, "\n\n".join(all_texts), pages_data)
         except Exception as e:
             self.finished_ocr.emit(False, str(e), [])
         finally:
-            for tmp_p in (ps_file, img_file):
+            if doc is not None:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
+            for tmp_p in (script_file, img_file):
                 try:
                     if tmp_p and os.path.exists(tmp_p):
                         os.remove(tmp_p)
@@ -9109,6 +9201,41 @@ class UpdateDialog(QDialog):
                 return
             except Exception as e:
                 QMessageBox.warning(self, "Uyarı", f"Otomatik kurulum başlatılamadı, indirilen dosya açılıyor:\n{e}")
+        elif sys.platform == "darwin" and getattr(sys, "frozen", False) and path_or_err.lower().endswith(".zip"):
+            try:
+                exe_abs = os.path.abspath(sys.executable)
+                app_bundle = exe_abs
+                while app_bundle and not app_bundle.endswith(".app"):
+                    parent = os.path.dirname(app_bundle)
+                    if parent == app_bundle:
+                        app_bundle = ""
+                        break
+                    app_bundle = parent
+                if app_bundle and os.path.isdir(app_bundle):
+                    extract_tmp = os.path.join(tempfile.gettempdir(), "pdf_studyo_upd_extract")
+                    sh_path = os.path.join(tempfile.gettempdir(), "pdf_studyo_apply_update.sh")
+                    sh_content = (
+                        "#!/bin/sh\n"
+                        "sleep 2\n"
+                        f'rm -rf "{extract_tmp}"\n'
+                        f'mkdir -p "{extract_tmp}"\n'
+                        f'ditto -x -k "{path_or_err}" "{extract_tmp}"\n'
+                        f'NEW_APP=$(find "{extract_tmp}" -maxdepth 2 -name "*.app" | head -n 1)\n'
+                        'if [ -n "$NEW_APP" ]; then\n'
+                        f'  rm -rf "{app_bundle}"\n'
+                        f'  mv "$NEW_APP" "{app_bundle}"\n'
+                        f'  open "{app_bundle}"\n'
+                        "fi\n"
+                        f'rm -rf "{extract_tmp}"\n'
+                    )
+                    with open(sh_path, "w", encoding="utf-8") as sf:
+                        sf.write(sh_content)
+                    os.chmod(sh_path, 0o755)
+                    subprocess.Popen(["/bin/sh", sh_path])
+                    QApplication.instance().quit()
+                    return
+            except Exception as e:
+                QMessageBox.warning(self, "Uyarı", f"macOS otomatik güncelleme başlatılamadı, indirilen klasör açılıyor:\n{e}")
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path_or_err)))
         QMessageBox.information(self, "İndirme Tamamlandı", f"Yeni sürüm indirildi:\n{path_or_err}")
         self.accept()

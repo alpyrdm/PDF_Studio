@@ -19,11 +19,14 @@ a = Analysis(
     excludes=[
         'torch', 'torchvision', 'torchaudio', 'scipy', 'pandas',
         'matplotlib', 'numba', 'llvmlite', 'pytest', 'IPython',
-        'sympy', 'sklearn', 'PIL.SpiderImagePlugin'
+        'sympy', 'sklearn', 'PIL.SpiderImagePlugin',
+        'tkinter', '_tkinter', 'tcl', 'tk', 'unittest', 'pydoc', 'xmlrpc'
     ],
     noarchive=False,
     optimize=0,
 )
+# Strip unused OpenCV FFmpeg video codec DLLs (pdf2docx only uses image/contour ops)
+a.binaries = [b for b in a.binaries if 'opencv_videoio_ffmpeg' not in b[0].lower()]
 pyz = PYZ(a.pure)
 
 exe = EXE(
