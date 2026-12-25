@@ -134,7 +134,7 @@ def make_svg_icon(name, color="#CCCCCC", active_color=None, size=16):
     return icon
 
 # Application Version & Remote Update Repository (GitHub Releases)
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 GITHUB_REPO = "alpyrdm/PDF_Studio"
 
 # Application Base Directories and Asset Paths
